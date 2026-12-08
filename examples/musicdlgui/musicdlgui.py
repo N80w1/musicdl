@@ -83,7 +83,7 @@ class MusicdlGUI(QWidget):
     def download(self):
         self.selected_music_idx = str(self.results_table.selectedItems()[0].row())
         song_info = self.music_records.get(self.selected_music_idx)
-        with requests.get(song_info['download_url'], headers=self.music_client.music_clients[song_info['source']].default_download_headers, stream=True, verify=False) as resp:
+        with requests.get(song_info['download_url'], headers=self.music_client.music_clients[song_info['source']].default_download_headers, stream=True, verify=True, timeout=(10, 30)) as resp:
             if resp.status_code == 200:
                 total_size, chunk_size, download_size = int(resp.headers['content-length']), 1024, 0
                 IOUtils.touchdir(song_info['work_dir'])

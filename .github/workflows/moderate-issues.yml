@@ -6,6 +6,10 @@ on:
   issue_comment:
     types: [created, edited]
 
+# Least privilege for GITHUB_TOKEN: models:read to call the moderation
+# model and issues:read to inspect the triggering issue/comment.
+# Do not broaden these; any deletion credential is a separate secret,
+# not extra GITHUB_TOKEN scope.
 permissions:
   models: read
   issues: read

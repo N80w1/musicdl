@@ -1,1 +1,1 @@
-recursive-include musicdl/modules/wvds *.wvd
+include README.md LICENSE SECURITY.md

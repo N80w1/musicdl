@@ -35,10 +35,14 @@ setup(
     author_email=musicdl.__email__,
     license=musicdl.__license__,
     license_files=("LICENSE",),
-    include_package_data=True,
     packages=find_packages(),
-    package_data={"musicdl": ["modules/wvds/*.wvd",]},
     entry_points={'console_scripts': ['musicdl = musicdl.musicdl:MusicClientCMD']},
     install_requires=[lab.strip('\n') for lab in list(open('requirements.txt', 'r').readlines()) if lab.strip('\n')],
-    zip_safe=True,
+    zip_safe=False,
+    python_requires=">=3.10",
+    extras_require={
+        "all": ["av>=17.0.0,<18", "curl-cffi>=0.14.0,<1", "nodejs-wheel>=24.14.0,<25", "pywidevine>=1.9.0,<2", "pycryptodomex>=3.23.0,<4", "pycryptodome>=3.23.0,<4", "orjson>=3.11.8,<4", "aigpy==2022.7.8.1", "ytmusicapi>=1.11.5,<2", "brotli>=1.0.9,<2", "faster-whisper>=1.2.1,<2", "pyfreeproxy>=0.4.0,<1", "Pillow>=12.2.0,<13"],
+        "crypto": ["pycryptodomex>=3.23.0,<4", "pycryptodome>=3.23.0,<4"],
+        "whisper": ["faster-whisper>=1.2.1,<2", "ctranslate2>=4.7.1,<5"],
+    },
 )

@@ -8,7 +8,7 @@ WeChat Official Account (微信公众号):
 '''
 import os
 import jieba
-import pickle
+import json
 import numpy as np
 from PIL import Image
 from snownlp import SnowNLP
@@ -102,14 +102,34 @@ class SingerLyricsAnalysis():
         result.to_file(os.path.join(self.root_dir, 'wordcloud.png'))
     '''save'''
     def save(self, song_infos, singer_name):
-        data_save_path = os.path.join(self.root_dir, f'song_infos_{singer_name}.pkl')
-        with open(data_save_path, 'wb') as fp:
-            pickle.dump(song_infos, fp)
+        # JSON instead of pickle: loading a cache file must never execute
+        # code embedded in it. SongInfo objects are stored as plain dicts
+        # of their attributes; analysis() already accesses items by key
+        # (e.g. song_info['lyric']), so load() returning list[dict] stays
+        # compatible with it. Old .pkl caches are intentionally not read.
+        data_save_path = os.path.join(self.root_dir, f'song_infos_{singer_name}.json')
+        with open(data_save_path, 'w', encoding='utf-8') as fp:
+            json.dump([self._song_info_to_dict(item) for item in song_infos],
+                      fp, ensure_ascii=False, default=str)
     '''load'''
     def load(self, singer_name):
-        data_save_path = os.path.join(self.root_dir, f'song_infos_{singer_name}.pkl')
-        fp = open(data_save_path, 'rb')
-        return pickle.load(fp)
+        data_save_path = os.path.join(self.root_dir, f'song_infos_{singer_name}.json')
+        with open(data_save_path, 'r', encoding='utf-8') as fp:
+            return json.load(fp)
+    '''_song_info_to_dict'''
+    @staticmethod
+    def _song_info_to_dict(song_info):
+        if isinstance(song_info, dict):
+            return song_info
+        to_dict = getattr(song_info, 'to_dict', None)
+        if callable(to_dict):
+            result = to_dict()
+            if isinstance(result, dict):
+                return result
+        attrs = getattr(song_info, '__dict__', None)
+        if isinstance(attrs, dict):
+            return dict(attrs)
+        return {'value': str(song_info)}
 
 
 '''tests'''

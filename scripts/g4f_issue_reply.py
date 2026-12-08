@@ -273,7 +273,8 @@ class EcyltFreeGPTIssueReplyBot(G4FIssueReplyBot):
     def __init__(self) -> None:
         super(EcyltFreeGPTIssueReplyBot, self).__init__()
         self.ecylt_enabled = EcyltFreeGPTIssueReplyBot.getenv("ECYLT_FREE_GPT_ENABLED", "true").lower()
-        self.ecylt_api_url = EcyltFreeGPTIssueReplyBot.getenv("ECYLT_FREE_GPT_URL", "https://api.ecylt.top/v1/free_gpt/chat_json.php")
+        # No default third-party endpoint: unset/empty URL disables this provider.
+        self.ecylt_api_url = EcyltFreeGPTIssueReplyBot.getenv("ECYLT_FREE_GPT_URL", "")
     '''generatereply'''
     def generatereply(self, issue: dict[str, Any], repository_context: str) -> str:
         if not self.ecyltenabled(): print("Ecylt Free GPT API is disabled. Falling back to g4f."); return super().generatereply(issue, repository_context)
@@ -286,7 +287,7 @@ class EcyltFreeGPTIssueReplyBot(G4FIssueReplyBot):
             return super().generatereply(issue, repository_context)
     '''ecyltenabled'''
     def ecyltenabled(self) -> bool:
-        return self.ecylt_enabled not in {"0", "false", "no", "off"}
+        return bool(self.ecylt_api_url) and self.ecylt_enabled not in {"0", "false", "no", "off"}
     '''generatewithecylt'''
     def generatewithecylt(self, messages: list[dict[str, str]]) -> str:
         conversation_id = None; system_prompt, user_prompt = self.splitmessages(messages)

@@ -79,9 +79,25 @@ MANAGER = ClientManager()
 # in-memory registry: token -> resolved track (so play/download need no re-search)
 # ---------------------------------------------------------------------------
 class TrackRegistry:
-    def __init__(self):
+    # Entries hold resolved URLs/headers/cookies, so bound both their
+    # lifetime and the registry size instead of keeping them forever.
+    TTL_SECONDS = 3600
+    MAX_ENTRIES = 500
+
+    def __init__(self, ttl_seconds=TTL_SECONDS, max_entries=MAX_ENTRIES):
         self._lock = threading.Lock()
         self._tracks = {}
+        self._ttl_seconds = ttl_seconds
+        self._max_entries = max(1, max_entries)
+
+    def _prune_locked(self, now):
+        expired = [t for t, e in self._tracks.items()
+                   if e.get('_expires_at', 0) <= now]
+        for token in expired:
+            del self._tracks[token]
+        # Dicts preserve insertion order: evict oldest first.
+        while len(self._tracks) >= self._max_entries:
+            del self._tracks[next(iter(self._tracks))]
 
     def add(self, song_info, source):
         token = uuid.uuid4().hex[:16]
@@ -90,18 +106,26 @@ class TrackRegistry:
         headers.update(dict(getattr(song_info, 'default_download_headers', {}) or {}))
         cookies = dict(getattr(client, 'default_download_cookies', {}) or {})
         cookies.update(dict(getattr(song_info, 'default_download_cookies', {}) or {}))
+        now = time.time()
         with self._lock:
+            self._prune_locked(now)
             self._tracks[token] = {
                 'song_info': song_info,
                 'source': source,
                 'headers': headers,
                 'cookies': cookies,
+                '_expires_at': now + self._ttl_seconds,
             }
         return token
 
     def get(self, token):
+        now = time.time()
         with self._lock:
-            return self._tracks.get(token)
+            entry = self._tracks.get(token)
+            if entry is not None and entry.get('_expires_at', 0) <= now:
+                del self._tracks[token]
+                return None
+            return entry
 
 
 REGISTRY = TrackRegistry()
@@ -276,7 +300,7 @@ def run_download(download_id, token):
 
     try:
         with requests.get(url, headers=entry['headers'], cookies=entry['cookies'],
-                          stream=True, timeout=(10, 30), verify=False) as resp:
+                          stream=True, timeout=(10, 30), verify=True) as resp:
             resp.raise_for_status()
             total = int(float(resp.headers.get('Content-Length', 0) or 0))
             if total <= 0:
@@ -321,7 +345,6 @@ def _get_dl(download_id):
 # Flask app + routes
 # ---------------------------------------------------------------------------
 app = Flask(__name__, static_folder=None)
-requests.packages.urllib3.disable_warnings()
 
 
 @app.route('/')
@@ -381,7 +404,7 @@ def api_stream(token):
 
     try:
         up = requests.get(url, headers=upstream_headers, cookies=entry['cookies'],
-                          stream=True, timeout=(10, 30), verify=False)
+                          stream=True, timeout=(10, 30), verify=True)
     except Exception as err:
         return f'upstream error: {err}', 502
 
@@ -418,7 +441,7 @@ def api_cover(token):
         return '', 404
     try:
         up = requests.get(url, headers={'User-Agent': entry['headers'].get('User-Agent', 'Mozilla/5.0')},
-                          timeout=(10, 20), verify=False)
+                          timeout=(10, 20), verify=True)
         return Response(up.content, status=up.status_code,
                         headers={'Content-Type': up.headers.get('Content-Type', 'image/jpeg'),
                                  'Cache-Control': 'public, max-age=86400'})
@@ -458,7 +481,8 @@ def api_download_progress(download_id):
             if not rec:
                 yield 'event: error\ndata: {"message":"unknown download"}\n\n'
                 return
-            yield f'event: progress\ndata: {json.dumps(rec, ensure_ascii=False)}\n\n'
+            public_rec = {k: v for k, v in rec.items() if k != 'path'}
+            yield f'event: progress\ndata: {json.dumps(public_rec, ensure_ascii=False)}\n\n'
             if rec.get('status') in ('done', 'error'):
                 return
             time.sleep(0.3)
