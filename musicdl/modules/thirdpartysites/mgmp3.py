@@ -45,7 +45,7 @@ class MGMP3MusicClient(BaseMusicClient):
         # init
         request_overrides, song_info, song_id = request_overrides or {}, SongInfo(source=self.source), search_result.get("id")
         # parse download url
-        (resp := self.get(f'https://www.mgmp3.top/api/getdown?id={song_id}', verify=False, **request_overrides)).raise_for_status()
+        (resp := self.get(f'https://www.mgmp3.top/api/getdown?id={song_id}', verify=True, **request_overrides)).raise_for_status()
         kuake_down_url = safeextractfromdict(download_result := resp2json(resp=resp), ['kuakedownurl'], '')
         for quark_download_url in re.findall(r'https://pan\.quark\.cn/s/[A-Za-z0-9]+', kuake_down_url):
             download_result['quark_parse_result'], download_url = QuarkParser.parsefromurl(quark_download_url, **self.quark_parser_config)
@@ -58,7 +58,7 @@ class MGMP3MusicClient(BaseMusicClient):
             )
             if song_info.with_valid_download_url and song_info.ext in AudioLinkTester.VALID_AUDIO_EXTS: break
         # parse lyric result
-        with suppress(Exception): lyric_result = {}; (resp := self.get(f'https://www.mgmp3.top/api/geturl?id={song_id}', verify=False, **request_overrides)).raise_for_status(); lyric_result = resp2json(resp=resp)
+        with suppress(Exception): lyric_result = {}; (resp := self.get(f'https://www.mgmp3.top/api/geturl?id={song_id}', verify=True, **request_overrides)).raise_for_status(); lyric_result = resp2json(resp=resp)
         song_info.album, song_info.lyric = legalizestring(lyric_result.get('album')), cleanlrc(lyric_result.get('lrc') or 'NULL')
         if not song_info.duration or song_info.duration == '-:-:-' or song_info.duration == '00:00:00':
             with suppress(Exception): song_info.duration = '{:02d}:{:02d}:{:02d}'.format(*([0,0,0] + list(map(int, re.findall(r'\d+', safeextractfromdict(lyric_result, ['duration'], '')))))[-3:])
@@ -74,7 +74,7 @@ class MGMP3MusicClient(BaseMusicClient):
         request_overrides, song_info, song_id = request_overrides or {}, SongInfo(source=self.source), search_result.get("id")
         to_seconds_func = lambda x: (lambda s: 0 if not s else (lambda p: p[-3]*3600+p[-2]*60+p[-1] if len(p)>=3 else p[0]*60+p[1] if len(p)==2 else p[0] if len(p)==1 else 0)([int(v) for v in re.findall(r'\d+', s.replace('：', ':'))]) if (':' in s or '：' in s) else (lambda h,m,sec,num: (lambda tot: tot if tot>0 else num)(h*3600+m*60+sec))(int(mo.group(1)) if (mo:=re.search(r'(\d+)\s*(?:小时|时|h|hr)', s)) else 0, int(mo.group(1)) if (mo:=re.search(r'(\d+)\s*(?:分钟|分|m|min)', s)) else 0, (int(mo.group(1)) if (mo:=re.search(r'(\d+)\s*(?:秒|s|sec)', s)) else (int(mo.group(1)) if (mo:=re.search(r'(?:分钟|分|m|min)\s*(\d+)\b', s)) else 0)), int(mo.group(0)) if (mo:=re.search(r'\d+', s)) else 0))(str(x).strip().lower())
         # parse download url
-        (resp := self.get(f'https://www.mgmp3.top/api/geturl?id={song_id}', verify=False, **request_overrides)).raise_for_status()
+        (resp := self.get(f'https://www.mgmp3.top/api/geturl?id={song_id}', verify=True, **request_overrides)).raise_for_status()
         if not (download_url := safeextractfromdict((download_result := resp2json(resp=resp)), ['url'], '')) or not str(download_url).startswith('http'): return song_info
         download_url_status: dict = self.audio_link_tester.test(url=download_url, request_overrides=request_overrides, renew_session=True)
         duration_in_secs = to_seconds_func(download_result.get('duration') or '00:00:00')
@@ -98,7 +98,7 @@ class MGMP3MusicClient(BaseMusicClient):
         # successful
         try:
             # --search results
-            (resp := self.get(search_url, verify=False, **request_overrides)).raise_for_status()
+            (resp := self.get(search_url, verify=True, **request_overrides)).raise_for_status()
             for search_result_idx, search_result in enumerate(resp2json(resp=resp)['data']):
                 # --update progress
                 progress.update(task_id, description=f'{self.source}._search >>> Start to process the {search_result_idx+1}th search result on page {page_no}', completed=search_result_idx+1, total=search_result_idx+1)

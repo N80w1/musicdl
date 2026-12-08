@@ -1,6 +1,6 @@
 '''
 Function:
-    Implementation of HTQYYMusicClient: http://www.htqyy.com/
+    Implementation of HTQYYMusicClient: https://www.htqyy.com/
 Author:
     Zhenchao Jin
 WeChat Official Account (微信公众号):
@@ -24,9 +24,9 @@ class HTQYYMusicClient(BaseMusicClient):
         super(HTQYYMusicClient, self).__init__(**kwargs)
         self.default_search_headers = {
             "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36", "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
-            "accept-encoding": "gzip, deflate", "accept-language": "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7", "cache-control": "max-age=0", "host": "www.htqyy.com", "proxy-connection": "keep-alive", "referer": "http://www.htqyy.com/", "upgrade-insecure-requests": "1",
+            "accept-encoding": "gzip, deflate", "accept-language": "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7", "cache-control": "max-age=0", "host": "www.htqyy.com", "proxy-connection": "keep-alive", "referer": "https://www.htqyy.com/", "upgrade-insecure-requests": "1",
         }
-        self.default_download_headers = {"accept-encoding": "identity;q=1, *;q=0", "referer": "http://www.htqyy.com/", "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"}
+        self.default_download_headers = {"accept-encoding": "identity;q=1, *;q=0", "referer": "https://www.htqyy.com/", "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"}
         self.default_headers = self.default_search_headers
         self._initsession()
     '''_constructsearchurls'''
@@ -34,13 +34,13 @@ class HTQYYMusicClient(BaseMusicClient):
         # init
         rule, request_overrides = rule or {}, request_overrides or {}
         # construct search urls
-        search_urls = [f'http://www.htqyy.com/home/search?wd={quote(keyword)}']
+        search_urls = [f'https://www.htqyy.com/home/search?wd={quote(keyword)}']
         self.search_size_per_page = self.search_size_per_source
         # return
         return search_urls
     '''_parsesearchresultsfromhtml'''
     def _parsesearchresultsfromhtml(self, html_text: str):
-        base_url, soup, search_results = "http://www.htqyy.com", BeautifulSoup(html_text, "html.parser"), []
+        base_url, soup, search_results = "https://www.htqyy.com", BeautifulSoup(html_text, "html.parser"), []
         for li in soup.select("ul#musicList li.musicItem"):
             song_id = chk["value"].strip() if (chk := li.select_one('input[type="checkbox"][name="checked"]')) and chk.has_attr("value") else None
             play_url = urljoin(base_url, play_href) if (play_href := a_title["href"].strip() if (a_title := li.select_one("span.title a")) and a_title.has_attr("href") else None) else None

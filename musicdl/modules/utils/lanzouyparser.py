@@ -68,21 +68,21 @@ class LanZouYParser():
     @staticmethod
     def httpget(url: str, user_agent: str = "", referer: str = "", cookies: dict = None, timeout: int = 10) -> str:
         headers = {"X-FORWARDED-FOR": (random_ip := LanZouYParser.randip()), "CLIENT-IP": random_ip, **({"User-Agent": user_agent} if user_agent else {}), **({"Referer": referer} if referer else {})}
-        (resp := requests.get(url, headers=headers, cookies=cookies, timeout=timeout, verify=False, allow_redirects=True)).raise_for_status()
+        (resp := requests.get(url, headers=headers, cookies=cookies, timeout=timeout, verify=True, allow_redirects=True)).raise_for_status()
         resp.encoding = resp.apparent_encoding or "utf-8"
         return resp.text
     '''httppost'''
     @staticmethod
     def httppost(data: dict, url: str, referer: str = "", user_agent: str = "", timeout: int = 10) -> str:
         headers = {"X-FORWARDED-FOR": (random_ip := LanZouYParser.randip()), "CLIENT-IP": random_ip, **({"User-Agent": user_agent} if user_agent else {}), **({"Referer": referer} if referer else {})}
-        (resp := requests.post(url, data=data, headers=headers, timeout=timeout, verify=False, allow_redirects=True)).raise_for_status()
+        (resp := requests.post(url, data=data, headers=headers, timeout=timeout, verify=True, allow_redirects=True)).raise_for_status()
         resp.encoding = resp.apparent_encoding or "utf-8"
         return resp.text
     '''httpredirecturl'''
     @staticmethod
     def httpredirecturl(url: str, referer: str, user_agent: str, cookie_str: str, timeout: int = 10) -> str:
         headers = {"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,image/apng,*/*;q=0.8", "Accept-Encoding": "gzip, deflate", "Accept-Language": "zh-CN,zh;q=0.9", "Cache-Control": "no-cache", "Connection": "keep-alive", "Pragma": "no-cache", "Upgrade-Insecure-Requests": "1", "User-Agent": user_agent, "Referer": referer, "Cookie": cookie_str}
-        (resp := requests.get(url, headers=headers, timeout=timeout, verify=False, allow_redirects=False)).raise_for_status()
+        (resp := requests.get(url, headers=headers, timeout=timeout, verify=True, allow_redirects=False)).raise_for_status()
         return urljoin(url, loc) if (loc := resp.headers.get("Location", "") or resp.headers.get("location", "")) else resp.url
     '''acwscv2simple'''
     @staticmethod

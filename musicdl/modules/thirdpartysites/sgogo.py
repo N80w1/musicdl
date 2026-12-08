@@ -52,7 +52,7 @@ class SgogoMusicClient(BaseMusicClient):
         request_overrides, song_info, song_id, base_url = request_overrides or {}, SongInfo(source=self.source), search_result.get("id"), "https://www.sgogo.com/"
         text_func = lambda selector: (lambda node: node.get_text("\n", strip=True).lstrip("\ufeff") if node else None)(soup.select_one(selector))
         # parse download url
-        (resp := self.get(search_result['url'], verify=False, **request_overrides)).raise_for_status(); (soup := BeautifulSoup(resp.text, 'lxml'))
+        (resp := self.get(search_result['url'], verify=True, **request_overrides)).raise_for_status(); (soup := BeautifulSoup(resp.text, 'lxml'))
         player_script = next((script.string or script.get_text() for script in soup.find_all("script") if "new APlayer" in (script.string or script.get_text())), "")
         player_value_func = lambda name: (lambda match: html.unescape(match.group(2)).replace(r"\/", "/") if match else None)(re.search(rf"\b{re.escape(name)}\s*:\s*(['\"])(.*?)\1", player_script, re.S))
         heading = text_func(".dtl-title h1") or ""; fallback_title, separator, fallback_artist = heading.partition(" - ")
@@ -80,7 +80,7 @@ class SgogoMusicClient(BaseMusicClient):
         request_overrides, song_info, song_id, base_url = request_overrides or {}, SongInfo(source=self.source), search_result.get("id"), "https://www.sgogo.com/"
         text_func = lambda selector: (lambda node: node.get_text("\n", strip=True).lstrip("\ufeff") if node else None)(soup.select_one(selector))
         # parse download url
-        (resp := self.get(search_result['url'], verify=False, **request_overrides)).raise_for_status(); (soup := BeautifulSoup(resp.text, 'lxml'))
+        (resp := self.get(search_result['url'], verify=True, **request_overrides)).raise_for_status(); (soup := BeautifulSoup(resp.text, 'lxml'))
         player_script = next((script.string or script.get_text() for script in soup.find_all("script") if "new APlayer" in (script.string or script.get_text())), "")
         player_value_func = lambda name: (lambda match: html.unescape(match.group(2)).replace(r"\/", "/") if match else None)(re.search(rf"\b{re.escape(name)}\s*:\s*(['\"])(.*?)\1", player_script, re.S))
         heading = text_func(".dtl-title h1") or ""; fallback_title, separator, fallback_artist = heading.partition(" - ")
@@ -104,7 +104,7 @@ class SgogoMusicClient(BaseMusicClient):
         # successful
         try:
             # --search results
-            (resp := self.get(search_url, verify=False, **request_overrides)).raise_for_status()
+            (resp := self.get(search_url, verify=True, **request_overrides)).raise_for_status()
             for search_result_idx, search_result in enumerate(self._parsesearchresultsfromhtml(resp.text)):
                 # --update progress
                 progress.update(task_id, description=f'{self.source}._search >>> Start to process the {search_result_idx+1}th search result on page {page_no}', completed=search_result_idx+1, total=search_result_idx+1)

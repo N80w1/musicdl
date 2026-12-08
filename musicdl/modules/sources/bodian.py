@@ -174,7 +174,7 @@ class BodianMusicClient(BaseMusicClient):
         if not (song_info := song_info if song_info.with_valid_download_url else song_info_flac).with_valid_download_url or song_info.ext not in AudioLinkTester.VALID_AUDIO_EXTS: return song_info
         # supplement lyric results
         make_q_func = lambda song_id: base64.b64encode(quote(f"type=lyric&req=2&lrcx=1&rid={song_id}&songname=&artist=&corp=kuwo&fromchannel=bodian", safe="=&").encode("utf-8")).decode("ascii")
-        url = f"http://mlyric.kuwo.cn/mobi.s?f=bodian&q={make_q_func(song_id)}&uid={self.auth_info['uid']}&token={self.auth_info['token']}"
+        url = f"https://mlyric.kuwo.cn/mobi.s?f=bodian&q={make_q_func(song_id)}&uid={self.auth_info['uid']}&token={self.auth_info['token']}"
         with suppress(Exception): (resp := self.get(url, **request_overrides)).raise_for_status(); song_info.raw_data['lyric'] = resp2json(resp=resp); song_info.lyric = cleanlrc(re.sub(r"<-?\d+,-?\d+>", "", base64.b64decode(song_info.raw_data['lyric']['data']['content']).decode("utf-8", errors="replace"))) or song_info.lyric
         # return
         return song_info

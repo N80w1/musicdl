@@ -7,20 +7,16 @@ WeChat Official Account (微信公众号):
     Charles的皮卡丘
 '''
 import os
-import sys
 import hmac
 import json
 import time
 import base64
-import shutil
 import secrets
 import hashlib
 import requests
-import tempfile
-import plistlib
 import threading
 import webbrowser
-import subprocess
+import http.server
 import urllib.parse
 from typing import Any
 from pathlib import Path
@@ -28,101 +24,43 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 
 
-'''capturegrantwindows'''
-def capturegrantwindows(helper: Path, output: Path):
-    import winreg; root = r"Software\Classes\spotiflac"; command_key = root + r"\shell\open\command"
-    def read(path, name=""):
-        try:
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key: return winreg.QueryValueEx(key, name)
-        except FileNotFoundError:
-            return None
-    previous = (read(root), read(root, "URL Protocol"), read(command_key))
-    if (pythonw := (python := Path(sys.executable)).with_name("pythonw.exe")).exists(): python = pythonw
-    command = f'"{python}" "{helper}" --receive "%1" --output "{output}"'
-    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, root) as key: winreg.SetValueEx(key, "", 0, winreg.REG_SZ, "URL:SpotiFLAC Callback"); winreg.SetValueEx(key, "URL Protocol", 0, winreg.REG_SZ, "")
-    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, command_key) as key: winreg.SetValueEx(key, "", 0, winreg.REG_SZ, command)
-    def delete(path):
-        try:
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, 0, winreg.KEY_READ | winreg.KEY_WRITE,) as key:
-                while True:
-                    try: child = winreg.EnumKey(key, 0)
-                    except OSError: break
-                    delete(path + "\\" + child)
-            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, path)
-        except FileNotFoundError:
-            pass
-    def restore():
-        delete(root)
-        root_value, protocol_value, command_value = previous
-        if root_value or protocol_value:
-            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, root) as key:
-                if root_value: winreg.SetValueEx(key, "", 0, root_value[1], root_value[0])
-                if protocol_value: winreg.SetValueEx(key, "URL Protocol", 0, protocol_value[1], protocol_value[0])
-        if command_value:
-            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, command_key) as key: winreg.SetValueEx(key, "", 0, command_value[1], command_value[0])
-    return restore
-
-
-'''capturegrantlinux'''
-def capturegrantlinux(helper: Path, output: Path):
-    if not (xdg := shutil.which("xdg-mime")): raise RuntimeError("xdg-mime is required")
-    (apps := Path.home() / ".local/share/applications").mkdir(parents=True, exist_ok=True)
-    desktop = apps / "spotiflac-python-callback.desktop"
-    mime_files = [Path.home() / ".config/mimeapps.list", apps / "mimeapps.list",]
-    backup = {p: p.read_bytes() if p.exists() else None for p in mime_files}
-    q = lambda s: '"' + str(s).replace("\\", "\\\\").replace('"', '\\"') + '"'
-    desktop.write_text("\n".join(["[Desktop Entry]", "Type=Application", "Name=SpotiFLAC Callback", "NoDisplay=true", "Terminal=false", f"Exec={q(sys.executable)} {q(str(helper))} --receive %u --output {q(str(output))}", "MimeType=x-scheme-handler/spotiflac;", "",]), encoding="utf-8",)
-    subprocess.run([xdg, "default", desktop.name, "x-scheme-handler/spotiflac"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,)
-    def restore():
-        desktop.unlink(missing_ok=True)
-        for path, data in backup.items():
-            if data is None: path.unlink(missing_ok=True)
-            else: path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(data)
-    return restore
-
-
-'''capturegrantmacos'''
-def capturegrantmacos(helper: Path, output: Path):
-    if not (osacompile := shutil.which("osacompile")): raise RuntimeError("osacompile is required")
-    app = (temp := Path(tempfile.mkdtemp(prefix="spotiflac-callback-"))) / "SpotiFLAC Callback.app"
-    script = "\n".join(["on open location u", (f'do shell script quoted form of "{Path(sys.executable).resolve()}" & ' f'" " & quoted form of "{helper.resolve()}" & " --receive " & ' f'quoted form of u & " --output " & quoted form of "{output.resolve()}"'), "end open location",])
-    subprocess.run([osacompile, "-o", str(app), "-e", script], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,)
-    with (plist_path := app / "Contents/Info.plist").open("rb") as file: plist = plistlib.load(file)
-    plist["CFBundleIdentifier"] = f"local.spotiflac.callback.{os.getpid()}"
-    plist["CFBundleURLTypes"] = [{"CFBundleURLName": "SpotiFLAC Callback", "CFBundleURLSchemes": ["spotiflac"],}]
-    with plist_path.open("wb") as file: plistlib.dump(plist, file)
-    register = Path("/System/Library/Frameworks/CoreServices.framework/" "Frameworks/LaunchServices.framework/Support/lsregister")
-    if register.exists(): subprocess.run([str(register), "-f", str(app)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,)
-    def restore():
-        if register.exists(): subprocess.run([str(register), "-u", str(app)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,)
-        shutil.rmtree(temp, ignore_errors=True)
-    return restore
-
-
 '''capturegrant'''
 def capturegrant(auth_url: str, state: str, timeout: float = 300) -> str:
-    helper = Path(__file__).resolve()
-    (output := Path(tempfile.gettempdir()) / (f"spotiflac-{os.getpid()}-{os.urandom(4).hex()}.txt")).unlink(missing_ok=True)
-    if sys.platform == "win32": restore = capturegrantwindows(helper, output)
-    elif sys.platform == "darwin": restore = capturegrantmacos(helper, output)
-    elif sys.platform.startswith("linux"): restore = capturegrantlinux(helper, output)
-    else: raise RuntimeError(f"Unsupported platform: {sys.platform}")
+    # Localhost callback only: no OS URL-handler registration (registry, mimeapps or macOS handler) is read or modified.
+    if not state: raise RuntimeError("Callback state is required")
+    result: dict[str, str] = {}; error: dict[str, str] = {}; done = threading.Event()
+    class CallbackHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if urllib.parse.urlsplit(self.path).path != "/callback":
+                self.send_response(404); self.send_header("Content-Length", "0"); self.end_headers(); return
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            returned_state = str(query.get("state", [""])[0]); grant = str(query.get("grant", [""])[0])
+            if not returned_state or not secrets.compare_digest(returned_state, state):
+                error["message"] = "Unexpected or missing callback state"; status = 400
+            elif not grant:
+                error["message"] = "Callback is missing grant"; status = 400
+            else:
+                result["grant"] = grant; status = 200
+            body = b"Verification received. You may close this tab." if status == 200 else b"Verification failed."
+            self.send_response(status); self.send_header("Content-Type", "text/plain; charset=utf-8"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body); done.set()
+        def log_message(self, format, *args): pass
+    server = http.server.HTTPServer(("127.0.0.1", 0), CallbackHandler)
     try:
-        print("Complete the verification in your browser.")
-        print("Approve the SpotiFLAC callback prompt if it appears.")
+        callback_url = f"http://127.0.0.1:{server.server_address[1]}/callback?" + urllib.parse.urlencode({"cb_version": "v2grant", "state": state})
+        parsed = urllib.parse.urlsplit(auth_url); params = dict(urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)); params["cb"] = callback_url
+        auth_url = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urllib.parse.urlencode(params), parsed.fragment))
+        print("A browser window will open for verification. Complete it there; the result returns via a temporary localhost callback.")
         if not webbrowser.open(auth_url): print(f"Open this URL manually:\n{auth_url}")
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            if output.exists():
-                callback = urllib.parse.unquote(output.read_text(encoding="utf-8").strip())
-                query = urllib.parse.parse_qs(urllib.parse.urlsplit(callback).query)
-                returned_state, grant = str(query.get("state", [""])[0]), str(query.get("grant", [""])[0])
-                if returned_state and returned_state != state: raise RuntimeError("Unexpected callback state")
-                if not grant: raise RuntimeError("Callback is missing grant")
-                return grant
-            time.sleep(0.2)
-        raise RuntimeError("Browser verification timed out")
-    finally: restore(); output.unlink(missing_ok=True)
+        while not done.is_set():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0: raise RuntimeError("Browser verification timed out")
+            server.timeout = min(remaining, 1.0); server.handle_request()
+        if error: raise RuntimeError(error["message"])
+        if not result.get("grant"): raise RuntimeError("Callback is missing grant")
+        return result["grant"]
+    finally:
+        server.server_close()
 
 
 '''Session'''
@@ -216,8 +154,8 @@ class ZarzQobuzClient:
         (resp := self.http.get(f"{self.BASE_URL}/bootstrap", params={"app_version": self.APP_VERSION, "install_id": session.install_id,}, headers={"Accept": "application/json", "User-Agent": f"SpotiFLAC-Mobile/{self.APP_VERSION}",}, timeout=self.timeout, **(request_overrides or {}))).raise_for_status(); data: dict = resp.json(); resp.close()
         if all(data.get(k) for k in ("session_id", "session_secret", "expires_at")): self.applysession(session, data); self.savesession(session); return session
         if not (auth_url := str(data.get("auth_url") or data.get("challenge_url") or "")) and data.get("challenge_id"):
-            callback = ("spotiflac://session-grant?" + urllib.parse.urlencode({"cb_version": "v2grant", "state": self.EXTENSION_ID,}))
-            auth_url = (f"{self.BASE_URL}/challenge?" + urllib.parse.urlencode({"id": str(data["challenge_id"]), "cb": callback,}))
+            # capturegrant() adds the temporary 127.0.0.1 callback as the cb parameter.
+            auth_url = (f"{self.BASE_URL}/challenge?" + urllib.parse.urlencode({"id": str(data["challenge_id"]),}))
         if not auth_url: raise RuntimeError("Bootstrap returned no verification URL")
         grant = capturegrant(auth_url, self.EXTENSION_ID, self.verification_timeout)
         (resp := self.http.post(f"{self.BASE_URL}/session/exchange", json={"grant": grant, "install_id": session.install_id, "app_version": self.APP_VERSION, "platform": self.PLATFORM,}, headers={"Accept": "application/json", "User-Agent": f"SpotiFLAC-Mobile/{self.APP_VERSION}",}, timeout=self.timeout, **(request_overrides or {}))).raise_for_status(); data: dict = resp.json(); resp.close()
@@ -414,18 +352,3 @@ class ZarzTIDALClient(ZarzQobuzClient):
         return value
 
 
-'''handlecallbackprocess'''
-def handlecallbackprocess() -> bool:
-    if "--receive" not in sys.argv: return False
-    try: callback_url = sys.argv[sys.argv.index("--receive") + 1]; output_file = Path(sys.argv[sys.argv.index("--output") + 1])
-    except (ValueError, IndexError) as exc: raise RuntimeError("Invalid callback process arguments") from exc
-    output_file.parent.mkdir(parents=True, exist_ok=True)
-    temporary_file = output_file.with_name(output_file.name + ".tmp")
-    temporary_file.write_text(callback_url.strip().strip('"'), encoding="utf-8",)
-    os.replace(temporary_file, output_file)
-    return True
-
-
-'''debug'''
-if __name__ == "__main__":
-    if handlecallbackprocess(): raise SystemExit(0)

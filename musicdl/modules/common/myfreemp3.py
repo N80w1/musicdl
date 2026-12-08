@@ -49,7 +49,7 @@ class MyFreeMP3MusicClient(BaseMusicClient):
     '''_parseneteasesearchresult'''
     def _parseneteasesearchresult(self, search_result: dict, request_overrides: dict = None):
         if (not isinstance(search_result, dict)) or (not (song_id := search_result.get('id'))): return SongInfo(source=self.source)
-        download_url = self.session.head(f'http://music.163.com/song/media/outer/url?id={search_result["id"]}.mp3', timeout=10, allow_redirects=True, **(request_overrides := request_overrides or {})).url
+        download_url = self.session.head(f'https://music.163.com/song/media/outer/url?id={search_result["id"]}.mp3', timeout=10, allow_redirects=True, **(request_overrides := request_overrides or {})).url
         duration_in_secs = extractdurationsecondsfromlrc((lyric := cleanlrc((search_result.get('lrc') or '').removeprefix('data:text/plain,'))))
         download_url_status: dict = self.audio_link_tester.test(url=download_url, request_overrides=request_overrides, renew_session=True)
         song_info = SongInfo(

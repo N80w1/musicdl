@@ -45,10 +45,10 @@ class XMFWAVMusicClient(BaseMusicClient):
         strip_html_func = lambda x: html.unescape(re.sub(r'<[^>]+>', '', x or '')).strip()
         request_overrides, song_info, song_id = request_overrides or {}, SongInfo(source=self.source), search_result.get("id")
         # parse download url
-        (resp := self.get(f'https://www.xmfwav.com/song/{song_id}', verify=False, **request_overrides)).raise_for_status(); detail_html = resp.text
+        (resp := self.get(f'https://www.xmfwav.com/song/{song_id}', verify=True, **request_overrides)).raise_for_status(); detail_html = resp.text
         download_result = {key: html.unescape(m.group(2)).strip() for key in ['title', 'author', 'url', 'pic'] if (m := re.search(rf'\b{key}\s*:\s*([\'"])(.*?)\1', detail_html, flags=re.I | re.S))}
         download_pages = [urljoin('https://www.xmfwav.com/', u) for u in re.findall(r'href=[\'"]([^\'"]*/msdl/[^\'"]+)[\'"]', detail_html, flags=re.I)]
-        download_result['quark_links'] = [m.group(0) for u in download_pages if (m := re.search(r'https?://pan\.quark\.cn/s/[A-Za-z0-9_-]+(?:\?[^"\'<>\s]*)?', html.unescape(self.get(u, verify=False, **request_overrides).text).replace('\\/', '/'), flags=re.I))]
+        download_result['quark_links'] = [m.group(0) for u in download_pages if (m := re.search(r'https?://pan\.quark\.cn/s/[A-Za-z0-9_-]+(?:\?[^"\'<>\s]*)?', html.unescape(self.get(u, verify=True, **request_overrides).text).replace('\\/', '/'), flags=re.I))]
         for quark_download_url in download_result['quark_links']:
             download_result['quark_parse_result'], download_url = QuarkParser.parsefromurl(quark_download_url, **self.quark_parser_config)
             if not download_url or not str(download_url).startswith('http'): continue
@@ -71,7 +71,7 @@ class XMFWAVMusicClient(BaseMusicClient):
         strip_html_func = lambda x: html.unescape(re.sub(r'<[^>]+>', '', x or '')).strip()
         request_overrides, song_info, song_id = request_overrides or {}, SongInfo(source=self.source), search_result.get('id')
         # parse download url
-        (resp := self.get(f'https://www.xmfwav.com/song/{song_id}', verify=False, **request_overrides)).raise_for_status(); detail_html = resp.text
+        (resp := self.get(f'https://www.xmfwav.com/song/{song_id}', verify=True, **request_overrides)).raise_for_status(); detail_html = resp.text
         download_result = {key: html.unescape(m.group(2)).strip() for key in ['title', 'author', 'url', 'pic'] if (m := re.search(rf'\b{key}\s*:\s*([\'"])(.*?)\1', detail_html, flags=re.I | re.S))}
         if not (download_url := download_result.get('url')) or not download_url.startswith('http'): return song_info
         download_url_status: dict = self.audio_link_tester.test(url=download_url, request_overrides=request_overrides, renew_session=True)
@@ -96,7 +96,7 @@ class XMFWAVMusicClient(BaseMusicClient):
         # successful
         try:
             # --search results
-            (resp := self.get(search_url, verify=False, **request_overrides)).raise_for_status()
+            (resp := self.get(search_url, verify=True, **request_overrides)).raise_for_status()
             for search_result_idx, search_result_html in enumerate(re.findall(r'<a\b[^>]*class=[\'"][^\'"]*\bsrcsong-item\b[^\'"]*[\'"][^>]*>.*?</a>', resp.text, flags=re.IGNORECASE | re.DOTALL)):
                 # --update progress
                 progress.update(task_id, description=f'{self.source}._search >>> Start to process the {search_result_idx+1}th search result on page {page_no}', completed=search_result_idx+1, total=search_result_idx+1)

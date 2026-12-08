@@ -152,7 +152,7 @@ class KugouMusicClient(BaseMusicClient):
     '''_parsewithxianyuwapi'''
     def _parsewithxianyuwapi(self, search_result: dict, request_overrides: dict = None):
         # init
-        decrypt_func, REQUEST_KEYS = lambda t: base64.b64decode(str(t)[14:].encode('utf-8')).decode('utf-8'), ['charlespikachuc2stYzE5NWQwYzhkYWUzZmVkM2FjM2E0MmU2YTk5YTZjYjg=', 'charlespikachuc2stNjgyZjcwN2Q2NmVlNjA2ZGZmMjE3N2Q0N2E2MzExYzM=']
+        decrypt_func, REQUEST_KEYS = (lambda x: x), [os.environ.get('MUSICDL_THIRDPARTY_API_KEY', '')]
         request_overrides, file_hash, song_info = request_overrides or {}, search_result.get('hash') or search_result.get('FileHash'), SongInfo(source=self.source)
         if not (search_result.get('duration') or search_result.get('Duration') or search_result.get('timelen')): search_result.update(self._getsongmetainfo(song_id=file_hash, request_overrides=request_overrides))
         # parse
@@ -173,10 +173,10 @@ class KugouMusicClient(BaseMusicClient):
         request_overrides, file_hash, MUSIC_QUALITIES = request_overrides or {}, search_result.get('hash') or search_result.get('FileHash'), ['6', '5', '4', '3', '2', '1']
         if not (search_result.get('duration') or search_result.get('Duration') or search_result.get('timelen')): search_result.update(self._getsongmetainfo(song_id=file_hash, request_overrides=request_overrides))
         headers = {"user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36"}
-        REQUEST_KEYS, decrypt_func = ['charlespikachuUE9WTUhLSklYOEE3SUdIMkZNMVA=', 'charlespikachuWE1VS0lBSjNQOExQWDNQOTcxS1U=', 'charlespikachuN0tUSTUyVDdWTE9EUjZTVDM3UFQ='], lambda t: base64.b64decode(str(t)[14:].encode('utf-8')).decode('utf-8')
+        REQUEST_KEYS, decrypt_func = [os.environ.get('MUSICDL_THIRDPARTY_API_KEY', '')], (lambda x: x)
         # parse
         for music_quality in MUSIC_QUALITIES:
-            (resp := requests.get(f"https://api.317ak.com/api/yinyue/kugougl?ckey={decrypt_func(random.choice(REQUEST_KEYS))}&i={file_hash}&br={music_quality}&type=json&lrc=1", headers=headers, timeout=10, verify=False, **request_overrides)).raise_for_status()
+            (resp := requests.get(f"https://api.317ak.com/api/yinyue/kugougl?ckey={decrypt_func(random.choice(REQUEST_KEYS))}&i={file_hash}&br={music_quality}&type=json&lrc=1", headers=headers, timeout=10, verify=True, **request_overrides)).raise_for_status()
             if not (download_url := safeextractfromdict((download_result := resp2json(resp=resp)), ['url'], None)) or not str(download_url).startswith('http'): break
             with suppress(Exception): duration_in_secs = 0; duration_in_secs = float(search_result.get('duration', 0) or search_result.get('Duration', 0) or 0) or (float(search_result.get('timelen', 0) or 0) / 1000)
             download_url_status: dict = self.audio_link_tester.test(url=download_url, request_overrides=request_overrides, renew_session=True)
@@ -198,7 +198,7 @@ class KugouMusicClient(BaseMusicClient):
         # init session
         (resp := session.get(base_url, headers={"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7", "Accept-Encoding": "gzip, deflate, br, zstd", "Accept-Language": "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7"}, **request_overrides)).raise_for_status()
         # parse download result
-        (resp := session.post(base_url, data={'input': file_hash, 'filter': 'id', 'type': 'kugou', 'page': '1'}, headers=headers, verify=False, timeout=30, **request_overrides)).raise_for_status()
+        (resp := session.post(base_url, data={'input': file_hash, 'filter': 'id', 'type': 'kugou', 'page': '1'}, headers=headers, verify=True, timeout=30, **request_overrides)).raise_for_status()
         download_url = urljoin(base_url, safeextractfromdict((download_result := resp2json(resp=resp)), ['data', 0, 'url'], '') or '')
         cover_url = urljoin(base_url, safeextractfromdict(download_result, ['data', 0, 'cover'], '') or '')
         lyric_url = urljoin(base_url, safeextractfromdict(download_result, ['data', 0, 'lrc'], '') or '')
@@ -299,7 +299,7 @@ class KugouMusicClient(BaseMusicClient):
         with suppress(Exception): (resp := self.get("https://m.kugou.com/app/i/getSongInfo.php", params={"cmd": "playInfo", "hash": song_id}, **request_overrides)).raise_for_status()
         if not (song_detail := resp2json(resp=resp)): return song_detail
         duration = float(song_detail.get("timeLength") or safeextractfromdict(song_detail, ["extra", "128timelength"], 0) or 0) / 1000
-        with suppress(Exception): (resp := self.get("http://mobilecdnbj.kugou.com/api/v3/album/info", params={"albumid": song_detail["albumid"], "version": "9108", "plat": "0"}, **request_overrides)).raise_for_status()
+        with suppress(Exception): (resp := self.get("https://mobilecdnbj.kugou.com/api/v3/album/info", params={"albumid": song_detail["albumid"], "version": "9108", "plat": "0"}, **request_overrides)).raise_for_status()
         cover_url = ((album_info := (resp2json(resp=resp).get('data') or {})).get("imgurl") or song_detail.get("album_img") or "").replace("{size}", "400")
         return {"songname": song_detail.get("songName"), "singername": song_detail.get("singerName"), "album_name": album_info.get("albumname"), "duration": duration, "cover_url": cover_url, "song_detail": song_detail, "album_info": album_info}
     '''_parsewithofficialapiv1'''
@@ -383,7 +383,7 @@ class KugouMusicClient(BaseMusicClient):
         tracks_in_playlist, page, playlist_result_first = [], 1, {}
         kugou_signature_func = lambda api_url: hashlib.md5(("OIlwieks28dk2k092lksi2UIkp" + "".join(sorted(str(api_url).split("?", 1)[1].split("&"))) + "OIlwieks28dk2k092lksi2UIkp").encode("utf-8")).hexdigest()
         while True:
-            api_url = f'http://gatewayretry.kugou.com/v2/get_other_list_file?specialid={playlist_id}&need_sort=1&module=CloudMusic&clientver=11239&pagesize=300&specalidpgc={playlist_id}&userid=0&page={page}&type=0&area_code=1&appid=1005'
+            api_url = f'https://gatewayretry.kugou.com/v2/get_other_list_file?specialid={playlist_id}&need_sort=1&module=CloudMusic&clientver=11239&pagesize=300&specalidpgc={playlist_id}&userid=0&page={page}&type=0&area_code=1&appid=1005'
             with suppress(Exception): (resp := self.get(api_url + '&signature=' + kugou_signature_func(api_url), headers=headers, **request_overrides)).raise_for_status()
             if not locals().get('resp') or not hasattr(locals().get('resp'), 'text') or (not safeextractfromdict((playlist_result := resp2json(resp=resp)), ['data', 'info'], [])): break
             tracks_in_playlist.extend(safeextractfromdict(playlist_result, ['data', 'info'], [])); page += 1; del resp

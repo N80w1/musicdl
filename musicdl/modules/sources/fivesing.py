@@ -37,7 +37,7 @@ class FiveSingMusicClient(BaseMusicClient):
         rule, request_overrides = rule or {}, request_overrides or {}
         (default_rule := {'keyword': keyword, 'sort': 1, 'page': 1, 'filter': 0, 'type': 0}).update(rule)
         # construct search urls
-        search_urls, page_size, count, base_url = [], self.search_size_per_page, 0, 'http://search.5sing.kugou.com/home/json?'
+        search_urls, page_size, count, base_url = [], self.search_size_per_page, 0, 'https://search.5sing.kugou.com/home/json?'
         while self.search_size_per_source > count:
             (page_rule := copy.deepcopy(default_rule))['page'] = int(count // page_size) + 1
             search_urls.append(base_url + urlencode(page_rule))
@@ -52,7 +52,7 @@ class FiveSingMusicClient(BaseMusicClient):
         # parse download url based on arguments
         if lossless_quality_is_sufficient and song_info_flac.with_valid_download_url and (song_info_flac.ext in lossless_quality_definitions): song_info = song_info_flac
         else:
-            (resp := self.get('http://mobileapi.5sing.kugou.com/song/getSongUrl', params={'songid': str(song_id), 'songtype': song_type}, **request_overrides)).raise_for_status()
+            (resp := self.get('https://mobileapi.5sing.kugou.com/song/getSongUrl', params={'songid': str(song_id), 'songtype': song_type}, **request_overrides)).raise_for_status()
             for music_quality in FiveSingMusicClient.MUSIC_QUALITIES:
                 download_url = safeextractfromdict((download_result := resp2json(resp)), ['data', f'{music_quality}url'], '') or safeextractfromdict(download_result, ['data', f'{music_quality}url_backup'], '')
                 if not download_url or not (str(download_url).startswith('http')): continue
@@ -65,7 +65,7 @@ class FiveSingMusicClient(BaseMusicClient):
         if not song_info.with_valid_download_url or song_info.ext not in AudioLinkTester.VALID_AUDIO_EXTS: return song_info
         # supplement lyric results
         params, resp = {'songid': str(song_id), 'songtype': song_type, 'songfields': '', 'userfields': ''}, None
-        with suppress(Exception): (resp := self.get('http://mobileapi.5sing.kugou.com/song/newget', params=params, **request_overrides)).raise_for_status()
+        with suppress(Exception): (resp := self.get('https://mobileapi.5sing.kugou.com/song/newget', params=params, **request_overrides)).raise_for_status()
         lyric = cleanlrc(safeextractfromdict((lyric_result := resp2json(resp)), ['data', 'dynamicWords'], '')) or 'NULL'
         song_info.raw_data['lyric'] = lyric_result if lyric_result else song_info.raw_data['lyric']
         song_info.lyric = lyric if (lyric and (lyric not in {'NULL'})) else song_info.lyric
@@ -110,14 +110,14 @@ class FiveSingMusicClient(BaseMusicClient):
         playlist_id, song_infos = urlparse(playlist_url).path.strip('/').split('/')[-1].removesuffix('.html').removesuffix('.htm'), []
         if (not (hostname := obtainhostname(url=playlist_url))) or (not hostmatchessuffix(hostname, FIVESING_MUSIC_HOSTS)): return song_infos
         # get tracks in playlist
-        (resp := self.get(f'http://mobileapi.5sing.kugou.com/song/getsonglist?id={playlist_id}&songfields=ID,user', **request_overrides)).raise_for_status()
+        (resp := self.get(f'https://mobileapi.5sing.kugou.com/song/getsonglist?id={playlist_id}&songfields=ID,user', **request_overrides)).raise_for_status()
         playlist_result, tracks_in_playlist = resp2json(resp=resp), list(); playlist_result['song_list'] = tracks_in_playlist
         for li in BeautifulSoup(self.get(playlist_url, **request_overrides).text, "lxml").select("ul.dj_songitems > li"):
             title_a, singer_a = li.select_one("span.s_title a.songlist_hits"), li.select_one("span.s_soner a")
             info_node = li.select_one("a.paly_btn[songinfo]") or li.select_one("a.add_btn[songinfo]")
             kind, song_id = ((m.group(1), m.group(2)) if (m := re.match(r"([a-z]+)\$(\d+)", str(info_node["songinfo"]))) else (None, None)) if info_node and info_node.has_attr("songinfo") else (None, None)
             song_id, kind = (coll_btn.get("songid"), {"1": "yc", "2": "fc", "3": "bz"}.get(coll_btn.get("songkind"))) if (not song_id) and (coll_btn := li.select_one("a.coll_btn[songid]")) else (song_id, kind)
-            tracks_in_playlist.append({"songName": title_a.get_text(strip=True) if title_a else None, "songId": song_id, "typeEname": kind, "song_url": urljoin("http://5sing.kugou.com", title_a["href"]) if title_a and title_a.has_attr("href") else None, "singer": singer_a.get_text(strip=True) if singer_a else None, "singer_url": urljoin("http://5sing.kugou.com", singer_a["href"]) if singer_a and singer_a.has_attr("href") else None})
+            tracks_in_playlist.append({"songName": title_a.get_text(strip=True) if title_a else None, "songId": song_id, "typeEname": kind, "song_url": urljoin("https://5sing.kugou.com", title_a["href"]) if title_a and title_a.has_attr("href") else None, "singer": singer_a.get_text(strip=True) if singer_a else None, "singer_url": urljoin("https://5sing.kugou.com", singer_a["href"]) if singer_a and singer_a.has_attr("href") else None})
         # parse track by track in playlist
         with Progress(TextColumn("{task.description}"), BarColumn(bar_width=None), MofNCompleteColumn(), TimeRemainingColumn(), refresh_per_second=10) as main_process_context:
             main_progress_id = main_process_context.add_task(f"{len(tracks_in_playlist)} Songs Found in Playlist {playlist_id} >>> Completed (0/{len(tracks_in_playlist)}) SongInfo", total=len(tracks_in_playlist))

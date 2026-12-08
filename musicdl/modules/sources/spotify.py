@@ -13,16 +13,11 @@ import json
 import copy
 import time
 import html
-import zlib
-import struct
 import base64
-import locale
 import random
-import hashlib
-import platform
+import secrets
 import requests
 import requests.compat
-from pathlib import Path
 from contextlib import suppress
 from typing_extensions import Unpack
 from pathvalidate import sanitize_filepath
@@ -127,9 +122,7 @@ class SpotifyMusicClient(BaseMusicClient):
     '''_parsewithsavemytracksapi'''
     def _parsewithsavemytracksapi(self, search_result: dict, request_overrides: dict = None):
         # init
-        system, machine = platform.system(), platform.machine().lower()
-        ua_platform = "(Windows NT 10.0; Win64; x64)" if system == "Windows" else "(Macintosh; Intel Mac OS X 10_15_7)" if system == "Darwin" else f"(X11; Linux {'x86_64' if machine in {'x86_64', 'amd64'} else machine or 'unknown'})" if system == "Linux" else f"({system or 'Unknown'}; {machine or 'unknown'})"
-        request_overrides, song_id, headers = request_overrides or {}, str(search_result['id']), {"User-Agent": f"Mozilla/5.0 {ua_platform} AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36", "Referer": "https://savemytracks.com/", "Origin": "https://savemytracks.com"}
+        request_overrides, song_id, headers = request_overrides or {}, str(search_result['id']), {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36", "Referer": "https://savemytracks.com/", "Origin": "https://savemytracks.com"}
         session = requests.Session(); session.headers.update((headers := RandomIPGenerator().addrandomipv4toheaders(headers=headers)))
         # parse
         (resp := session.get("https://savemytracks.com/", timeout=20, **request_overrides)).raise_for_status()
@@ -141,23 +134,9 @@ class SpotifyMusicClient(BaseMusicClient):
                 if isinstance(download_result, dict) and download_result.get("success") and download_result.get("youtubeUrl"): break
         else:
             raise RuntimeError("unable to obtain Spotify info with SaveMyTracks nonce")
-        cache_root = Path(os.getenv("LOCALAPPDATA") or os.getenv("XDG_CACHE_HOME") or (Path.home() / "Library" / "Caches" if system == "Darwin" else Path.home() / ".cache")); device_seed_path = cache_root / "musicdl" / "savemytracks_device"; device_seed = ""
-        with suppress(Exception): device_seed = device_seed_path.read_text(encoding="utf-8").strip()
-        if not re.fullmatch(r"[0-9a-f]{64}", device_seed or ""):
-            device_seed = hashlib.sha256(f"{platform.node()}|{system}|{platform.release()}|{platform.machine()}|{uuid.getnode()}".encode()).hexdigest()
-            with suppress(Exception): device_seed_path.parent.mkdir(parents=True, exist_ok=True); device_seed_path.write_text(device_seed, encoding="utf-8")
-        screen = ""; browser_platform = "Win32" if system == "Windows" else "MacIntel" if system == "Darwin" else f"Linux {'x86_64' if machine in {'x86_64', 'amd64'} else machine or 'unknown'}" if system == "Linux" else system or "Unknown"; device_id = f"smtw_{hashlib.sha1(device_seed.encode()).hexdigest()}"; device_fp = f"fp_{hashlib.sha256((device_seed + '|fp').encode()).hexdigest()[:8]}"
-        with suppress(Exception):
-            import tkinter
-            root = tkinter.Tk(); root.withdraw(); screen = f"{root.winfo_screenwidth()}x{root.winfo_screenheight()}x{root.winfo_screendepth()}"; root.destroy()
-        if not screen: screen = "0x0x0"
-        if not (timezone := os.getenv("TZ") or "") and os.path.islink("/etc/localtime"):
-            with suppress(Exception): timezone = os.path.realpath("/etc/localtime").split("/zoneinfo/", 1)[1]
-        timezone = timezone or (time.tzname[0] if time.tzname else "") or "UTC"; language = (locale.getlocale()[0] or os.getenv("LANG", "en_US").split(".")[0] or "en_US").replace("_", "-")
-        pixel = hashlib.sha256(f"{device_seed}|{screen}|{timezone}|{language}|{browser_platform}".encode()).digest()[:3] + b"\xff"; png_chunk = lambda tag, data: struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
-        canvas_png = b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">IIBBBBB", 300, 150, 8, 6, 0, 0, 0)) + png_chunk(b"IDAT", zlib.compress((b"\x00" + pixel * 300) * 150)) + png_chunk(b"IEND", b""); canvas = f"data:image/png;base64,{base64.b64encode(canvas_png).decode()}"
-        fingerprint = base64.b64encode(json.dumps({"screen": screen, "timezone": timezone, "language": language, "platform": browser_platform, "canvas": canvas}, ensure_ascii=False, separators=(",", ":")).encode()).decode()[:255]
-        with suppress(Exception): (resp := session.post("https://spdlicense.vidaraa.com/api/activate/status", json={"deviceId": device_id, "fingerprint": device_fp, "deviceInfo": system or "Unknown", "version": "1.0.0"}, timeout=20, **request_overrides)).raise_for_status(); device_id = resp2json(resp=resp).get("canonicalDeviceId") or device_id
+        # Ephemeral random identifiers only: no persistent device seed and no host fingerprint (hostname, MAC, OS version, screen, canvas, timezone or language) is collected or sent.
+        device_id = f"smtw_{uuid.uuid4().hex}"; device_fp = f"fp_{secrets.token_hex(4)}"; fingerprint = secrets.token_urlsafe(32)
+        with suppress(Exception): (resp := session.post("https://spdlicense.vidaraa.com/api/activate/status", json={"deviceId": device_id, "fingerprint": device_fp, "deviceInfo": "Unknown", "version": "1.0.0"}, timeout=20, **request_overrides)).raise_for_status(); device_id = resp2json(resp=resp).get("canonicalDeviceId") or device_id
         (resp := session.post(usage_url, data={"action": "check_limit", "fingerprint": fingerprint}, timeout=20, **request_overrides)).raise_for_status(); limit_result = resp2json(resp=resp); dl_token = limit_result["dl_token"]
         (resp := session.post(ajax_url, data={"action": "smd_download", "nonce": nonce, "url": download_result["youtubeUrl"], "format": "mp3", "dl_token": dl_token, "device_id": device_id, "device_fp": device_fp}, timeout=30, **request_overrides)).raise_for_status()
         download_result['job'] = resp2json(resp=resp); job_id = download_result['job'].get("job_id"); max_retry_times = 120

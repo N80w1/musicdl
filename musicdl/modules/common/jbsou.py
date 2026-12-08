@@ -61,7 +61,7 @@ class JBSouMusicClient(BaseMusicClient):
         # successful
         try:
             # --search results
-            (resp := self.post(**search_url, headers=headers, verify=False, timeout=30, **request_overrides)).raise_for_status()
+            (resp := self.post(**search_url, headers=headers, verify=True, timeout=30, **request_overrides)).raise_for_status()
             for search_result_idx, search_result in enumerate(resp2json(resp)['data']):
                 # --update progress
                 progress.update(task_id, description=f'{self.source}.{root_source}._search >>> Start to process the {search_result_idx+1}th search result on page {page_no}', completed=search_result_idx+1, total=search_result_idx+1)

@@ -123,15 +123,16 @@ class LyricSearchClient():
     '''searchbyhappiapiv1'''
     @staticmethod
     def searchbyhappiapiv1(track_name: str, artist_name: str, request_overrides: dict = None):
-        request_overrides = request_overrides or {}; headers = {'accept': 'application/json', 'x-happi-token': 'hk254-C1VegxwlJjYdYFPtdUDpg8qiVpmAXVl0aA'}
+        if not (happi_token := os.getenv('MUSICDL_HAPPI_TOKEN')): return {}, 'NULL'
+        request_overrides = request_overrides or {}; headers = {'accept': 'application/json', 'x-happi-token': happi_token}
         (resp := requests.get('https://api.happi.dev/v1/lyrics', params={'artist': artist_name, 'track': track_name}, headers=headers, timeout=10, **request_overrides))
         lyric = cleanlrc((lyric_result := resp2json(resp=resp))['result'][0]['lyrics'] or 'NULL')
         return lyric_result, lyric
     '''searchbymusixmatchapi'''
     @staticmethod
     def searchbymusixmatchapi(track_name: str, artist_name: str, request_overrides: dict = None):
-        candidate_req_keys = ['3bc1042fde1ac8c1979c400d6f921320']
+        if not (musixmatch_api_key := os.getenv('MUSICDL_MUSIXMATCH_API_KEY')): return {}, 'NULL'
         request_overrides = request_overrides or {}; headers = {"user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36"}
-        (resp := requests.get(f"https://api.musixmatch.com/ws/1.1/matcher.lyrics.get?apikey={random.choice(candidate_req_keys)}&q_track={track_name}&q_artist={artist_name}", headers=headers, timeout=10, **request_overrides))
+        (resp := requests.get(f"https://api.musixmatch.com/ws/1.1/matcher.lyrics.get?apikey={musixmatch_api_key}&q_track={track_name}&q_artist={artist_name}", headers=headers, timeout=10, **request_overrides))
         lyric = cleanlrc((lyric_result := resp2json(resp=resp))['message']['body']['lyrics']['lyrics_body'] or 'NULL')
         return lyric_result, lyric

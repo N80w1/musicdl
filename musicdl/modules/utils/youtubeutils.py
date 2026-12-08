@@ -57,7 +57,7 @@ class YouTubeAudioURLExtractor:
         """The video cannot be accessed by an anonymous client."""
     class JavaScriptRuntimeError(Error):
         """A player challenge could not be solved."""
-    DEFAULT_API_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"
+    DEFAULT_API_KEY = os.getenv("MUSICDL_YOUTUBE_API_KEY") or None
     WEB_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
     AUDIO_QUALITY = {"AUDIO_QUALITY_ULTRALOW": 0, "AUDIO_QUALITY_LOW": 1, "AUDIO_QUALITY_MEDIUM": 2, "AUDIO_QUALITY_HIGH": 3}
     CLIENTS = {
@@ -991,7 +991,8 @@ class YouTubeAudioURLExtractor:
         if definition["requires_js_player"] and player_url:
             if (sts := self.signaturetimestamp(webpage_ytcfg, video_id, player_url)) is not None: content_playback_context["signatureTimestamp"] = sts
         body = {"context": context, "videoId": video_id, "playbackContext": {"contentPlaybackContext": content_playback_context}, "contentCheckOk": True, "racyCheckOk": True,}
-        api_key = YouTubeAudioURLExtractor.firststring(webpage_ytcfg.get("INNERTUBE_API_KEY"), YouTubeAudioURLExtractor.DEFAULT_API_KEY)
+        api_key = YouTubeAudioURLExtractor.firststring(webpage_ytcfg.get("INNERTUBE_API_KEY"), os.getenv("MUSICDL_YOUTUBE_API_KEY"), YouTubeAudioURLExtractor.DEFAULT_API_KEY)
+        if not api_key: raise self.Error("YouTube API key is not configured: set MUSICDL_YOUTUBE_API_KEY or use a page context that provides one.")
         host = YouTubeAudioURLExtractor.firststring(webpage_ytcfg.get("INNERTUBE_HOST"), definition["host"])
         query = urllib.parse.urlencode({"key": api_key, "prettyPrint": "false"})
         headers = {"Content-Type": "application/json", "Origin": f"https://{host}", "X-YouTube-Client-Name": str(definition["number"]), "X-YouTube-Client-Version": str(client.get("clientVersion", "")), "User-Agent": str(client.get("userAgent") or YouTubeAudioURLExtractor.WEB_USER_AGENT)}

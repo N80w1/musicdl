@@ -35,7 +35,7 @@ class TuneHubMusicClient(BaseMusicClient):
         self._initsession()
     '''_tunehubkuwosearch from https://tunehub.sayqz.com/api/v1/methods/kuwo/search'''
     def _tunehubkuwosearch(self, keyword: str, page: int = 1, limit: int = 20, timeout: float = 10.0):
-        url, page, limit = "http://search.kuwo.cn/r.s", 1 if (page is None or int(page) < 1) else int(page), 20 if (limit is None or int(limit) <= 0) else int(limit)
+        url, page, limit = "https://search.kuwo.cn/r.s", 1 if (page is None or int(page) < 1) else int(page), 20 if (limit is None or int(limit) <= 0) else int(limit)
         headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
         params = {"client": "kt", "all": keyword, "pn": page - 1, "rn": limit, "uid": "794762570", "ver": "kwplayer_ar_9.2.2.1", "vipver": "1", "show_copyright_off": "1", "newver": "1", "ft": "music", "cluster": "0", "strategy": "2012", "encoding": "utf8", "rformat": "json", "vermerge": "1", "mobi": "1", "issubtitle": "1"}
         (resp := requests.get(url, params=params, headers=headers, timeout=timeout)).raise_for_status()

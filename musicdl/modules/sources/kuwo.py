@@ -1,6 +1,6 @@
 '''
 Function:
-    Implementation of KuwoMusicClient: http://www.kuwo.cn/
+    Implementation of KuwoMusicClient: https://www.kuwo.cn/
 Author:
     Zhenchao Jin
 WeChat Official Account (微信公众号):
@@ -46,7 +46,7 @@ class KuwoMusicClient(BaseMusicClient):
         rule, request_overrides = rule or {}, request_overrides or {}
         (default_rule := {"vipver": "1", "client": "kt", "ft": "music", "cluster": "0", "strategy": "2012", "encoding": "utf8", "rformat": "json", "mobi": "1", "issubtitle": "1", "show_copyright_off": "1", "pn": "0", "rn": "10", "all": keyword}).update(rule)
         # construct search urls
-        base_url, search_urls, page_size, count = 'http://www.kuwo.cn/search/searchMusicBykeyWord?', [], self.search_size_per_page, 0
+        base_url, search_urls, page_size, count = 'https://www.kuwo.cn/search/searchMusicBykeyWord?', [], self.search_size_per_page, 0
         while self.search_size_per_source > count:
             (page_rule := copy.deepcopy(default_rule))['rn'] = page_size
             page_rule['pn'] = str(int(count // page_size))
@@ -60,7 +60,7 @@ class KuwoMusicClient(BaseMusicClient):
         request_overrides, song_id, song_info = request_overrides or {}, str(search_result.get('MUSICRID') or search_result.get('musicrid')).removeprefix('MUSIC_'), SongInfo(source=self.source)
         # parse
         headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36", 'Cookie': 'techaro.lol-anubis-auth-e2249c5d=eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJhY3Rpb24iOiJDSEFMTEVOR0UiLCJjaGFsbGVuZ2UiOiIwMWEwNThkMS00MGQwLTcyZTctOTNiYi1iMjBiMGM0ODljZGMiLCJleHAiOjE3ODg4MDEzMDcsImlhdCI6MTc4ODE5NjUwNywibWV0aG9kIjoiZmFzdCIsIm5iZiI6MTc4ODE5NjQ0NywicG9saWN5UnVsZSI6ImY4OTkwNTM3ZWFlM2NiMzQiLCJyZXN0cmljdGlvbiI6IjUzNWY2ZTEyMTY4MDc2NDE2MDY0M2I1ZmQxZWE5MTVmMTQ5ZDZkNDIyZWRiZjkwOTgxMDEwZThlYTM3ODFmZTcifQ.WXfJ8LP6AGuye5FBGlIgszz52VK0ypLKu_34EtYu61l04XADvXC62iuR-asSuKhWiSY_HXjitpC0TpIu3SfvDQ'}
-        (resp := requests.get(f'http://kw.006lp.ccwu.cc:7119/api/song?id={song_id}&level=lossless&stream=0', timeout=10, headers=headers, verify=False, **request_overrides)).raise_for_status()
+        (resp := requests.get(f'http://kw.006lp.ccwu.cc:7119/api/song?id={song_id}&level=lossless&stream=0', timeout=10, headers=headers, verify=True, **request_overrides)).raise_for_status()
         download_url = safeextractfromdict((download_result := resp2json(resp=resp)), ['data', 'url'], None)
         download_url_status: dict = self.audio_link_tester.test(url=download_url, request_overrides=request_overrides, renew_session=True)
         song_info = SongInfo(
@@ -72,7 +72,7 @@ class KuwoMusicClient(BaseMusicClient):
     '''_parsewithyyy001api'''
     def _parsewithyyy001api(self, search_result: dict, request_overrides: dict = None):
         # init
-        REQUEST_KEYS = ['charlespikachuU2hhbmhhaS11RENkUGhoQ2xlUmd2WFh5bFFCbHFQVHMyb3RtSGNQbFJ5UWdvdlRsbW8wMDRyZko=', 'charlespikachuU2hhbmhhaS0yYlBxOUJFcFV5ZUtENGNESGc0MHp3Nzl6UDN1SkhqalNTS2hCekpYRVpxakdTbzE=', 'charlespikachuU2hhbmhhaS1XenJBNlFWS2N5RlExYk5aemRSZ1NpVHVhR1Z6N21ET29GamVEM0FvS3NGUlFtZ2M=']
+        REQUEST_KEYS = [os.environ.get('MUSICDL_THIRDPARTY_API_KEY', '')]
         MUSIC_QUALITIES, decrypt_func = ["ff", "p", "h"], lambda t: base64.b64decode(str(t)[14:].encode('utf-8')).decode('utf-8')
         request_overrides, song_id = request_overrides or {}, str(search_result.get('MUSICRID') or search_result.get('musicrid')).removeprefix('MUSIC_')
         if not (search_result.get('SONGNAME') or search_result.get('name') or search_result.get('songName')): search_result.update(self._getsongmetainfo(song_id=song_id, request_overrides=request_overrides))
@@ -224,7 +224,7 @@ class KuwoMusicClient(BaseMusicClient):
             if not (search_result.get('SONGNAME') or search_result.get('name') or search_result.get('songName')): search_result.update(self._getsongmetainfo(song_id=song_id, request_overrides=request_overrides))
             for music_quality in KuwoMusicClient.MUSIC_QUALITIES:
                 query = f"user=0&corp=kuwo&source=kwplayer_ar_5.1.0.0_B_jiakong_vh.apk&p2p=1&type=convert_url2&sig=0&format={music_quality[1]}&rid={song_id}"
-                with suppress(Exception): (resp := self.get(f"http://mobi.kuwo.cn/mobi.s?f=kuwo&q={KuwoMusicClientUtils.encryptquery(query)}", headers={"user-agent": "okhttp/3.10.0"}, **request_overrides)).raise_for_status()
+                with suppress(Exception): (resp := self.get(f"https://mobi.kuwo.cn/mobi.s?f=kuwo&q={KuwoMusicClientUtils.encryptquery(query)}", headers={"user-agent": "okhttp/3.10.0"}, **request_overrides)).raise_for_status()
                 if not locals().get('resp') or not hasattr(locals().get('resp'), 'text'): continue
                 if not (download_url := re.search(r'http[^\s$\"]+', (download_result := resp.text))) or not ((download_url := download_url.group(0)).startswith('http')): continue
                 duration_in_secs = int(float(search_result.get('DURATION') or search_result.get('duration') or 0))
@@ -238,7 +238,7 @@ class KuwoMusicClient(BaseMusicClient):
         if not (song_info := song_info if song_info.with_valid_download_url else song_info_flac).with_valid_download_url or song_info.ext not in AudioLinkTester.VALID_AUDIO_EXTS: return song_info
         # supplement lyric results
         encoded_params = KuwoMusicClientUtils.buildlyricsparams(song_id, True)
-        with suppress(Exception): (resp := self.get(f"http://newlyric.kuwo.cn/newlyric.lrc?{encoded_params}", **request_overrides)).raise_for_status(); song_info.lyric = cleanlrc(KuwoMusicClientUtils.convertrawlrc(KuwoMusicClientUtils.decodelyrics(resp.content, True))) or song_info.lyric
+        with suppress(Exception): (resp := self.get(f"https://newlyric.kuwo.cn/newlyric.lrc?{encoded_params}", **request_overrides)).raise_for_status(); song_info.lyric = cleanlrc(KuwoMusicClientUtils.convertrawlrc(KuwoMusicClientUtils.decodelyrics(resp.content, True))) or song_info.lyric
         # return
         return song_info
     '''_search'''

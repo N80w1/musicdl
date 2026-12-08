@@ -60,7 +60,7 @@ class DeezerMusicClient(BaseMusicClient):
     '''_setauthinfo'''
     def _setauthinfo(self, request_overrides: dict = None):
         if self.auth_info and isinstance(self.auth_info, dict): return self.auth_info
-        (resp := self.post('http://www.deezer.com/ajax/gw-light.php', params={'api_version': "1.0", 'api_token': 'null', 'input': '3', 'method': 'deezer.getUserData'}, **(request_overrides or {}))).raise_for_status()
+        (resp := self.post('https://www.deezer.com/ajax/gw-light.php', params={'api_version': "1.0", 'api_token': 'null', 'input': '3', 'method': 'deezer.getUserData'}, **(request_overrides or {}))).raise_for_status()
         self.auth_info = resp2json(resp=resp)
         return self.auth_info
     '''_constructsearchurls'''
@@ -210,7 +210,7 @@ class DeezerMusicClient(BaseMusicClient):
     '''_getsongmetainfo'''
     def _getsongmetainfo(self, song_id, request_overrides: dict = None):
         request_overrides, resp = request_overrides or {}, None
-        with suppress(Exception): (resp := self.post('http://www.deezer.com/ajax/gw-light.php', params={'api_version': "1.0", 'api_token': safeextractfromdict(self.auth_info, ['results', 'checkForm'], None), 'input': '3', 'method': 'song.getData'}, json={'SNG_ID': song_id}, **request_overrides)).raise_for_status()
+        with suppress(Exception): (resp := self.post('https://www.deezer.com/ajax/gw-light.php', params={'api_version': "1.0", 'api_token': safeextractfromdict(self.auth_info, ['results', 'checkForm'], None), 'input': '3', 'method': 'song.getData'}, json={'SNG_ID': song_id}, **request_overrides)).raise_for_status()
         if not locals().get('resp') or not hasattr(locals().get('resp'), 'text') or safeextractfromdict((song_detail := resp2json(resp=resp)), ['error'], None): (resp := self.get(f'https://api.deezer.com/track/{song_id}', **request_overrides)).raise_for_status(); song_detail = resp2json(resp=resp)
         return song_detail
     '''_parsewithofficialapiv1'''

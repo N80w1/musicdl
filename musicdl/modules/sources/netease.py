@@ -63,17 +63,17 @@ class NeteaseMusicClient(BaseMusicClient):
         # init
         request_overrides, song_id, headers = dict(request_overrides or {}), search_result['id'], {"Accept": "*/*", "Origin": "https://wyapi.toubiec.cn", "Referer": "https://wyapi.toubiec.cn/", "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36"}
         to_seconds_func = lambda x: (lambda s: 0 if not s else (lambda p: p[-3]*3600+p[-2]*60+p[-1] if len(p)>=3 else p[0]*60+p[1] if len(p)==2 else p[0] if len(p)==1 else 0)([int(v) for v in re.findall(r'\d+', s.replace('：', ':'))]) if (':' in s or '：' in s) else (lambda h,m,sec,num: (lambda tot: tot if tot>0 else num)(h*3600+m*60+sec))(int(mo.group(1)) if (mo:=re.search(r'(\d+)\s*(?:小时|时|h|hr)', s)) else 0, int(mo.group(1)) if (mo:=re.search(r'(\d+)\s*(?:分钟|分|m|min)', s)) else 0, (int(mo.group(1)) if (mo:=re.search(r'(\d+)\s*(?:秒|s|sec)', s)) else (int(mo.group(1)) if (mo:=re.search(r'(?:分钟|分|m|min)\s*(\d+)\b', s)) else 0)), int(mo.group(0)) if (mo:=re.search(r'\d+', s)) else 0))(str(x).strip().lower())
-        (resp := requests.post("https://nextmusic.toubiec.cn/api/ip", headers=headers, json={"timestamp": int(time.time() * 1000)}, verify=False, timeout=10, **request_overrides)).raise_for_status(); ip_address = resp2json(resp=resp)['data']['ip']
+        (resp := requests.post("https://nextmusic.toubiec.cn/api/ip", headers=headers, json={"timestamp": int(time.time() * 1000)}, verify=True, timeout=10, **request_overrides)).raise_for_status(); ip_address = resp2json(resp=resp)['data']['ip']
         # parse download result
         for music_quality in MUSIC_QUALITIES:
             # --download url
             payload = {"id": str(song_id), "level": music_quality, "timestamp": int(time.time() * 1000), "ip": ip_address} 
-            with suppress(Exception): resp = None; (resp := requests.post("https://nextmusic.toubiec.cn/api/getSongUrl", headers=headers, json=payload, verify=False, timeout=10, **request_overrides)).raise_for_status()
+            with suppress(Exception): resp = None; (resp := requests.post("https://nextmusic.toubiec.cn/api/getSongUrl", headers=headers, json=payload, verify=True, timeout=10, **request_overrides)).raise_for_status()
             if safeextractfromdict(resp2json(resp=resp), ['data', 'url'], 'level') != music_quality:
-                with suppress(Exception): (resp := requests.post("https://nextmusic.toubiec.cn/api/getMusicUrl", headers=headers, json=payload, verify=False, timeout=10, **request_overrides)).raise_for_status()
+                with suppress(Exception): (resp := requests.post("https://nextmusic.toubiec.cn/api/getMusicUrl", headers=headers, json=payload, verify=True, timeout=10, **request_overrides)).raise_for_status()
             if not (download_url := safeextractfromdict((download_result := resp2json(resp=resp)), ['data', 'url'], '')) or not str(download_url).startswith('http'): break
             # --song info
-            (resp := requests.post("https://nextmusic.toubiec.cn/api/getSongInfo", headers=headers, json={"id": str(song_id), "timestamp": int(time.time() * 1000), "ip": ip_address}, verify=False, timeout=10, **request_overrides)).raise_for_status()
+            (resp := requests.post("https://nextmusic.toubiec.cn/api/getSongInfo", headers=headers, json={"id": str(song_id), "timestamp": int(time.time() * 1000), "ip": ip_address}, verify=True, timeout=10, **request_overrides)).raise_for_status()
             download_url_status: dict = self.audio_link_tester.test(url=download_url, request_overrides=request_overrides, renew_session=True)
             download_result['song_info'] = resp2json(resp=resp); duration_in_secs = to_seconds_func(safeextractfromdict(download_result, ['song_info', 'data', 'duration'], '') or '')
             song_info = SongInfo(
@@ -84,7 +84,7 @@ class NeteaseMusicClient(BaseMusicClient):
         song_info = SongInfo(source=self.source, raw_data={'quality': MUSIC_QUALITIES[-1]}) if (song_info.file_size_bytes * 8 < 320000 * song_info.duration_s) else song_info
         if not song_info.with_valid_download_url or song_info.ext not in AudioLinkTester.VALID_AUDIO_EXTS: return song_info
         # parse lyric result
-        with suppress(Exception): resp = None; (resp := requests.post("https://nextmusic.toubiec.cn/api/getSongLyric", json={"id": str(song_id), "timestamp": int(time.time() * 1000), "ip": ip_address}, headers=headers, verify=False, timeout=10, **request_overrides)).raise_for_status()
+        with suppress(Exception): resp = None; (resp := requests.post("https://nextmusic.toubiec.cn/api/getSongLyric", json={"id": str(song_id), "timestamp": int(time.time() * 1000), "ip": ip_address}, headers=headers, verify=True, timeout=10, **request_overrides)).raise_for_status()
         lyric = cleanlrc(safeextractfromdict((lyric_result := resp2json(resp=resp)), ['data', 'lrc'], '') or '')
         song_info.raw_data['lyric'] = lyric_result if lyric_result else song_info.raw_data['lyric']
         song_info.lyric = lyric if (lyric and (lyric not in {'NULL'})) else song_info.lyric
@@ -161,9 +161,9 @@ class NeteaseMusicClient(BaseMusicClient):
         # parse download result
         for music_quality in MUSIC_QUALITIES:
             params = {"route": "/music/url", "id": song_id, "level": music_quality, "use": "play", "source": "netease",}
-            (resp := requests.get(url="https://music.qinglvai.top/api/index.php", params=params, headers=headers, timeout=10, verify=False, **request_overrides)).raise_for_status()
+            (resp := requests.get(url="https://music.qinglvai.top/api/index.php", params=params, headers=headers, timeout=10, verify=True, **request_overrides)).raise_for_status()
             if not (download_url := safeextractfromdict((download_result := resp2json(resp=resp)), ['data', 'song', 'url'], '')) or not str(download_url).startswith('http'): break
-            with suppress(Exception): (resp := requests.get(url='https://music.qinglvai.top/api/index.php?', params={'route': '/music/detail', 'id': song_id, 'source': 'netease'}, headers=headers, timeout=10, verify=False, **request_overrides)).raise_for_status(); download_result['songDetail'] = resp2json(resp=resp)
+            with suppress(Exception): (resp := requests.get(url='https://music.qinglvai.top/api/index.php?', params={'route': '/music/detail', 'id': song_id, 'source': 'netease'}, headers=headers, timeout=10, verify=True, **request_overrides)).raise_for_status(); download_result['songDetail'] = resp2json(resp=resp)
             download_url_status: dict = self.audio_link_tester.test(url=download_url, request_overrides=request_overrides, renew_session=True)
             with suppress(Exception): duration_in_secs = 0; duration_in_secs = float(safeextractfromdict(download_result, ['songDetail', 'data', 'dt'], 0)) / 1000
             song_info = SongInfo(
@@ -174,7 +174,7 @@ class NeteaseMusicClient(BaseMusicClient):
         song_info = SongInfo(source=self.source, raw_data={'quality': MUSIC_QUALITIES[-1]}) if (song_info.file_size_bytes * 8 < 320000 * song_info.duration_s) else song_info
         if not song_info.with_valid_download_url or song_info.ext not in AudioLinkTester.VALID_AUDIO_EXTS: return song_info
         # parse lyric result
-        with suppress(Exception): resp = None; (resp := requests.get(url='https://music.qinglvai.top/api/index.php?', params={'route': '/music/lyric', 'id': song_id, 'source': 'netease'}, headers=headers, timeout=10, verify=False, **request_overrides)).raise_for_status()
+        with suppress(Exception): resp = None; (resp := requests.get(url='https://music.qinglvai.top/api/index.php?', params={'route': '/music/lyric', 'id': song_id, 'source': 'netease'}, headers=headers, timeout=10, verify=True, **request_overrides)).raise_for_status()
         lyric_result, lyric = ({}, 'NULL') if (not locals().get('resp') or not hasattr(locals().get('resp'), 'text')) else ((lyric_result := resp2json(resp=resp)), cleanlrc(safeextractfromdict(lyric_result, ['data', 'lrc'], '') or ''))
         song_info.raw_data['lyric'] = lyric_result if lyric_result else song_info.raw_data['lyric']
         song_info.lyric = lyric if (lyric and (lyric not in {'NULL'})) else song_info.lyric
@@ -186,7 +186,7 @@ class NeteaseMusicClient(BaseMusicClient):
         request_overrides, song_id, headers = request_overrides or {}, search_result['id'], {"user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36",}
         # parse
         for music_quality in MUSIC_QUALITIES:
-            (resp := requests.get(f'https://api.bugpk.com/api/163_music?ids={song_id}&level={music_quality}&type=json', headers=headers, timeout=10, verify=False, **request_overrides)).raise_for_status()
+            (resp := requests.get(f'https://api.bugpk.com/api/163_music?ids={song_id}&level={music_quality}&type=json', headers=headers, timeout=10, verify=True, **request_overrides)).raise_for_status()
             if not (download_url := safeextractfromdict((download_result := resp2json(resp=resp)), ['url'], '')) or not str(download_url).startswith('http') or download_url.startswith('https://music.163.com/song/media/outer/url?id='): break
             download_url_status: dict = self.audio_link_tester.test(url=download_url, request_overrides=request_overrides, renew_session=True)
             duration_in_secs = extractdurationsecondsfromlrc((lyric := cleanlrc(download_result.get('lyric') or '')))
@@ -240,7 +240,7 @@ class NeteaseMusicClient(BaseMusicClient):
         # init
         request_overrides, song_id, headers = request_overrides or {}, search_result['id'], {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36",}
         if not search_result.get('name'): search_result.update(self._getsongmetainfo(song_id=song_id, request_overrides=request_overrides))
-        decrypt_func, REQUEST_KEYS = lambda t: base64.b64decode(str(t)[14:].encode('utf-8')).decode('utf-8'), ['charlespikachubHpfM2NlZmEwYTFiZGE3NTA4NjE4NWM3NWQxNTZmMWNiMDQ0ZGM3NDY3MDEzNjMxYTQ1', 'charlespikachubHpfYzBkYzE5ZTI0ZGRkMTYxNjFjOWU4Yjg0MTZiYTYzYzExY2UxNzE5OGJlMTkzZGJh']
+        decrypt_func, REQUEST_KEYS = (lambda x: x), [os.environ.get('MUSICDL_THIRDPARTY_API_KEY', '')]
         headers.update({'X-Api-Key': decrypt_func(random.choice(REQUEST_KEYS))})
         # parse
         for music_quality in MUSIC_QUALITIES:
@@ -280,11 +280,11 @@ class NeteaseMusicClient(BaseMusicClient):
         # init
         request_overrides, song_id, music_quality_mapper = request_overrides or {}, search_result['id'], {'jymaster': '超清母带', 'dolby': '杜比全景声', 'sky': '沉浸环绕声', 'jyeffect': '高清环绕声', 'hires': 'Hi-Res', 'lossless': '无损', 'exhigh': '高音质', 'standard': '低音质'}
         to_seconds_func = lambda x: (lambda s: 0 if not s else (lambda p: p[-3]*3600+p[-2]*60+p[-1] if len(p)>=3 else p[0]*60+p[1] if len(p)==2 else p[0] if len(p)==1 else 0)([int(v) for v in re.findall(r'\d+', s.replace('：', ':'))]) if (':' in s or '：' in s) else (lambda h,m,sec,num: (lambda tot: tot if tot>0 else num)(h*3600+m*60+sec))(int(mo.group(1)) if (mo:=re.search(r'(\d+)\s*(?:小时|时|h|hr)', s)) else 0, int(mo.group(1)) if (mo:=re.search(r'(\d+)\s*(?:分钟|分|m|min)', s)) else 0, (int(mo.group(1)) if (mo:=re.search(r'(\d+)\s*(?:秒|s|sec)', s)) else (int(mo.group(1)) if (mo:=re.search(r'(?:分钟|分|m|min)\s*(\d+)\b', s)) else 0)), int(mo.group(0)) if (mo:=re.search(r'\d+', s)) else 0))(str(x).strip().lower())
-        decrypt_func, REQUEST_KEYS = lambda t: base64.b64decode(str(t)[14:].encode('utf-8')).decode('utf-8'), ['charlespikachuYzY2OWY2MTI3ODAzMDEwZTQ3ZjI0ZjI2ZGEyY2Q4Y2ZkY2JkNjdiOWIzNzVjZmZhZjNjMzk1MjQ1N2Y4MTMzZA==', ]
+        decrypt_func, REQUEST_KEYS = (lambda x: x), [os.environ.get('MUSICDL_THIRDPARTY_API_KEY', '')]
         headers = {"user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36",}
         # parse
         for music_quality in MUSIC_QUALITIES:
-            (resp := requests.get(f'https://api.xingmian.bbroot.com/API/netease_music_api.php?id={song_id}&quality={music_quality_mapper[music_quality]}&apikey={decrypt_func(random.choice(REQUEST_KEYS))}', timeout=10, headers=headers, verify=False, **request_overrides)).raise_for_status()
+            (resp := requests.get(f'https://api.xingmian.bbroot.com/API/netease_music_api.php?id={song_id}&quality={music_quality_mapper[music_quality]}&apikey={decrypt_func(random.choice(REQUEST_KEYS))}', timeout=10, headers=headers, verify=True, **request_overrides)).raise_for_status()
             if not (download_url := safeextractfromdict((download_result := resp2json(resp=resp)), ['data', 'url'], '')) or not str(download_url).startswith('http'): break
             download_url_status: dict = self.audio_link_tester.test(url=download_url, request_overrides=request_overrides, renew_session=True)
             duration_in_secs = to_seconds_func(safeextractfromdict(download_result, ['data', 'duration'], None))
@@ -320,7 +320,7 @@ class NeteaseMusicClient(BaseMusicClient):
         request_overrides, song_id, headers = request_overrides or {}, search_result['id'], {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36", 'Referer': 'https://ncm.kangqiovo.com/'}
         # parse
         for music_quality in MUSIC_QUALITIES:
-            (resp := requests.post('https://ncm.kangqiovo.com/Song_V1', headers=headers, data={'url': song_id, 'level': music_quality, 'type': 'json'}, timeout=10, verify=False, **request_overrides)).raise_for_status()
+            (resp := requests.post('https://ncm.kangqiovo.com/Song_V1', headers=headers, data={'url': song_id, 'level': music_quality, 'type': 'json'}, timeout=10, verify=True, **request_overrides)).raise_for_status()
             if not (download_url := safeextractfromdict((download_result := resp2json(resp=resp)), ['data', 'url'], '')) or not str(download_url).startswith('http'): break
             download_url_status: dict = self.audio_link_tester.test(url=download_url, request_overrides=request_overrides, renew_session=True)
             with suppress(Exception): duration_in_secs = 0; duration_in_secs = extractdurationsecondsfromlrc(download_result['data']['lyric'])
@@ -384,11 +384,11 @@ class NeteaseMusicClient(BaseMusicClient):
     '''_parsewithcunyuapi'''
     def _parsewithcunyuapi(self, search_result: dict, request_overrides: dict = None):
         # init
-        REQUEST_KEYS, decrypt_func = ['charlespikachueXRqSm9kYkttWkMyek1qSm5NaTRudGEybXR2SHpNbkw=', ], lambda t: base64.b64decode(str(t)[14:].encode('utf-8')).decode('utf-8')
+        REQUEST_KEYS, decrypt_func = [os.environ.get('MUSICDL_THIRDPARTY_API_KEY', '')], (lambda x: x)
         request_overrides, song_id, headers = request_overrides or {}, search_result['id'], {"user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36",}
         # parse
         for music_quality in MUSIC_QUALITIES:
-            (resp := requests.get(url=f'https://www.cunyuapi.top/163music_play?id={song_id}&quality={music_quality}&api_token={decrypt_func(random.choice(REQUEST_KEYS))}', timeout=10, headers=headers, verify=False, **request_overrides)).raise_for_status()
+            (resp := requests.get(url=f'https://www.cunyuapi.top/163music_play?id={song_id}&quality={music_quality}&api_token={decrypt_func(random.choice(REQUEST_KEYS))}', timeout=10, headers=headers, verify=True, **request_overrides)).raise_for_status()
             if not (download_url := safeextractfromdict((download_result := resp2json(resp=resp)), ['song_file_url'], '')) or not str(download_url).startswith('http'): break
             download_url_status: dict = self.audio_link_tester.test(url=download_url, request_overrides=request_overrides, renew_session=True)
             duration_in_secs = extractdurationsecondsfromlrc((lyric := cleanlrc(download_result.get('lyric') or '')))
@@ -421,7 +421,7 @@ class NeteaseMusicClient(BaseMusicClient):
     '''_parsewithxunjinluapi'''
     def _parsewithxunjinluapi(self, search_result: dict, request_overrides: dict = None):
         # init
-        REQUEST_KEYS, headers = ['charlespikachuc2tfZDFhMzFkMDczMzYxNzE3NmY1MzZkNzBlMjI3NGVhN2Y=', 'charlespikachuc2stZGRjYWRiYjA2ODJhYTRiN2Q4YTViZWFhYTAwMzMzZWM='], {"user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36",}
+        REQUEST_KEYS, headers = [os.environ.get('MUSICDL_THIRDPARTY_API_KEY', '')], {"user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36",}
         to_seconds_func = lambda x: (lambda s: 0 if not s else (lambda p: p[-3]*3600+p[-2]*60+p[-1] if len(p)>=3 else p[0]*60+p[1] if len(p)==2 else p[0] if len(p)==1 else 0)([int(v) for v in re.findall(r'\d+', s.replace('：', ':'))]) if (':' in s or '：' in s) else (lambda h,m,sec,num: (lambda tot: tot if tot>0 else num)(h*3600+m*60+sec))(int(mo.group(1)) if (mo:=re.search(r'(\d+)\s*(?:小时|时|h|hr)', s)) else 0, int(mo.group(1)) if (mo:=re.search(r'(\d+)\s*(?:分钟|分|m|min)', s)) else 0, (int(mo.group(1)) if (mo:=re.search(r'(\d+)\s*(?:秒|s|sec)', s)) else (int(mo.group(1)) if (mo:=re.search(r'(?:分钟|分|m|min)\s*(\d+)\b', s)) else 0)), int(mo.group(0)) if (mo:=re.search(r'\d+', s)) else 0))(str(x).strip().lower())
         decrypt_func, request_overrides, song_id = lambda t: base64.b64decode(str(t)[14:].encode('utf-8')).decode('utf-8'), request_overrides or {}, search_result['id']
         if not search_result.get('name'): search_result.update(self._getsongmetainfo(song_id=song_id, request_overrides=request_overrides))
@@ -459,7 +459,7 @@ class NeteaseMusicClient(BaseMusicClient):
     '''_parsewithxianyuwapi'''
     def _parsewithxianyuwapi(self, search_result: dict, request_overrides: dict = None):
         # init
-        decrypt_func, REQUEST_KEYS = lambda t: base64.b64decode(str(t)[14:].encode('utf-8')).decode('utf-8'), ['charlespikachuc2stODRiMzc5N2Y5MTg0ODFmZGE0ZDkxMWMwZjYzYjc0MzE=']
+        decrypt_func, REQUEST_KEYS = (lambda x: x), [os.environ.get('MUSICDL_THIRDPARTY_API_KEY', '')]
         request_overrides, song_id, song_info = request_overrides or {}, search_result['id'], SongInfo(source=self.source, raw_data={'quality': MUSIC_QUALITIES[-1]})
         headers = {"user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36",}
         # parse
@@ -544,7 +544,7 @@ class NeteaseMusicClient(BaseMusicClient):
     '''_parsewithxcvtsapi'''
     def _parsewithxcvtsapi(self, search_result: dict, request_overrides: dict = None):
         # init
-        REQUEST_KEYS, decrypt_func = ['charlespikachuZTA5NDg3ZjVlYjNiZjJmYjIzODQyMDRlNjI3OTYyMWI=', 'charlespikachuMTQ5NThjZGYxOTVlZDc2ODY1YWRhNDM4NzZjMzcxNGM='], lambda t: base64.b64decode(str(t)[14:].encode('utf-8')).decode('utf-8')
+        REQUEST_KEYS, decrypt_func = [os.environ.get('MUSICDL_THIRDPARTY_API_KEY', '')], (lambda x: x)
         request_overrides, song_id, song_info = request_overrides or {}, search_result['id'], SongInfo(source=self.source, raw_data={'quality': MUSIC_QUALITIES[-1]})
         headers = {"user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36",}
         # parse

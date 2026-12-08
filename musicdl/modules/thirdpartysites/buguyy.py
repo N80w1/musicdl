@@ -45,13 +45,13 @@ class BuguyyMusicClient(BaseMusicClient):
         # init
         request_overrides, song_info, song_id = request_overrides or {}, SongInfo(source=self.source), search_result.get("id")
         # parse download url
-        (resp := self.get(f'https://buguyy.top/api/getdown?id={song_id}', verify=False, **request_overrides)).raise_for_status()
+        (resp := self.get(f'https://buguyy.top/api/getdown?id={song_id}', verify=True, **request_overrides)).raise_for_status()
         quark_download_url: str = safeextractfromdict((download_result := resp2json(resp=resp)), ['kuakedownurl'], '')
         m = re.search(r"(?i)(?:RAR|WAV|FLAC)#(https?://[^#]+)|MP3#(https?://[^#]+)", quark_download_url)
         download_result['quark_parse_result'], download_url = QuarkParser.parsefromurl(m.group(1) or m.group(2), **self.quark_parser_config)
         download_url_status: dict = self.quark_audio_link_tester.test(url=download_url, request_overrides=request_overrides, renew_session=True)
         duration_in_secs = duration[0] if (duration := [int(float(d)) for d in searchdictbykey(download_result, 'duration') if int(float(d)) > 0]) else 0
-        (resp := self.get(f'https://buguyy.top/api/geturl?id={song_id}', verify=False, **request_overrides)).raise_for_status()
+        (resp := self.get(f'https://buguyy.top/api/geturl?id={song_id}', verify=True, **request_overrides)).raise_for_status()
         song_info = SongInfo(
             raw_data={'search': search_result, 'download': download_result, 'lyric': (lyric_result := resp2json(resp=resp))}, source=self.source, song_name=legalizestring(search_result.get('title')), singers=legalizestring(search_result.get('singer')), album=legalizestring(search_result.get('album')), ext=download_url_status['ext'], file_size_bytes=download_url_status['file_size_bytes'], 
             file_size=download_url_status['file_size'], identifier=song_id, duration_s=duration_in_secs, duration=SongInfoUtils.seconds2hms(duration_in_secs), lyric=cleanlrc(lyric_result.get('lrc') or 'NULL'), cover_url=search_result.get('picurl'), download_url=download_url, download_url_status=download_url_status, default_download_headers=self.quark_default_download_headers
@@ -67,7 +67,7 @@ class BuguyyMusicClient(BaseMusicClient):
         # init
         request_overrides, song_info, song_id = request_overrides or {}, SongInfo(source=self.source), search_result.get("id")
         # parse download url
-        (resp := self.get(f'https://buguyy.top/api/geturl?id={song_id}', verify=False, **request_overrides)).raise_for_status()
+        (resp := self.get(f'https://buguyy.top/api/geturl?id={song_id}', verify=True, **request_overrides)).raise_for_status()
         download_url = safeextractfromdict((download_result := resp2json(resp=resp)), ['url'], '')
         if not download_url or not str(download_url).startswith('http'): return song_info
         download_url_status: dict = self.audio_link_tester.test(url=download_url, request_overrides=request_overrides, renew_session=True)
@@ -91,7 +91,7 @@ class BuguyyMusicClient(BaseMusicClient):
         # successful
         try:
             # --search results
-            (resp := self.get(search_url, verify=False, **request_overrides)).raise_for_status()
+            (resp := self.get(search_url, verify=True, **request_overrides)).raise_for_status()
             for search_result_idx, search_result in enumerate(resp2json(resp=resp)['data']):
                 # --update progress
                 progress.update(task_id, description=f'{self.source}._search >>> Start to process the {search_result_idx+1}th search result on page {page_no}', completed=search_result_idx+1, total=search_result_idx+1)

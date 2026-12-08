@@ -1,6 +1,6 @@
 '''
 Function:
-    Implementation of YinyuekuMusicClient: http://yinyueku.cn/
+    Implementation of YinyuekuMusicClient: https://yinyueku.cn/
 Author:
     Zhenchao Jin
 WeChat Official Account (微信公众号):
@@ -20,9 +20,9 @@ class YinyuekuMusicClient(BaseMusicClient):
         super(YinyuekuMusicClient, self).__init__(**kwargs)
         self.default_search_headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36", "Accept": "text/javascript, application/javascript, application/ecmascript, application/x-ecmascript, */*; q=0.01",
-            "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8", "Origin": "http://yinyueku.cn", "Referer": "http://yinyueku.cn/", "X-Requested-With": "XMLHttpRequest",
+            "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8", "Origin": "https://yinyueku.cn", "Referer": "https://yinyueku.cn/", "X-Requested-With": "XMLHttpRequest",
         }
-        self.default_download_headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36", "Referer": "http://yinyueku.cn/"}
+        self.default_download_headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36", "Referer": "https://yinyueku.cn/"}
         self.default_headers = self.default_search_headers
         self._initsession()
     '''_constructsearchurls'''
@@ -35,7 +35,7 @@ class YinyuekuMusicClient(BaseMusicClient):
         while self.search_size_per_source > count:
             (page_rule := copy.deepcopy(default_rule))['count'] = str(page_size)
             page_rule['pages'] = str(int(count // page_size) + 1)
-            search_urls.append({'url': "http://yinyueku.cn/api.php?", 'data': page_rule, 'page_no': int(count // page_size) + 1})
+            search_urls.append({'url': "https://yinyueku.cn/api.php?", 'data': page_rule, 'page_no': int(count // page_size) + 1})
             count += page_size
         # return
         return search_urls
@@ -54,7 +54,7 @@ class YinyuekuMusicClient(BaseMusicClient):
                 progress.update(task_id, description=f'{self.source}._search >>> Start to process the {search_result_idx+1}th search result on page {page_no}', completed=search_result_idx+1, total=search_result_idx+1)
                 # --download results
                 if not isinstance(search_result, dict) or (not (song_id := search_result.get('id'))) or (not (song_source := search_result.get('source'))) or (not (sign := search_result.get('sign'))): continue
-                (resp := self.post("http://yinyueku.cn/api.php?", data={'types': 'url', 'id': song_id, 'source': song_source, 'sign': sign}, **request_overrides)).raise_for_status()
+                (resp := self.post("https://yinyueku.cn/api.php?", data={'types': 'url', 'id': song_id, 'source': song_source, 'sign': sign}, **request_overrides)).raise_for_status()
                 if (not (download_url := safeextractfromdict((download_result := resp2json(resp)), ['url'], ''))) or (not str(download_url).startswith('http')): continue
                 download_url_status: dict = self.audio_link_tester.test(url=download_url, request_overrides=request_overrides, renew_session=True)
                 song_info = SongInfo(
@@ -64,12 +64,12 @@ class YinyuekuMusicClient(BaseMusicClient):
                 if not song_info.with_valid_download_url or song_info.ext not in AudioLinkTester.VALID_AUDIO_EXTS: continue
                 # --pic results
                 try:
-                    (resp := self.post("http://yinyueku.cn/api.php?", data={'types': 'pic', 'id': search_result.get('pic_id'), 'source': song_source, 'song': song_id, 'sign': sign}, **request_overrides)).raise_for_status()
+                    (resp := self.post("https://yinyueku.cn/api.php?", data={'types': 'pic', 'id': search_result.get('pic_id'), 'source': song_source, 'song': song_id, 'sign': sign}, **request_overrides)).raise_for_status()
                     if (cover_url := safeextractfromdict(resp2json(resp), ['url'], '')) and str(cover_url).startswith('http'): song_info.cover_url = cover_url
                 except Exception: pass
                 # --lyric results
                 try:
-                    (resp := self.post("http://yinyueku.cn/api.php?", data={'types': 'lyric', 'id': search_result.get('lyric_id'), 'source': song_source, 'song': song_id, 'sign': sign}, **request_overrides)).raise_for_status()
+                    (resp := self.post("https://yinyueku.cn/api.php?", data={'types': 'lyric', 'id': search_result.get('lyric_id'), 'source': song_source, 'song': song_id, 'sign': sign}, **request_overrides)).raise_for_status()
                     lyric_result = resp2json(resp=resp); lyric = cleanlrc(safeextractfromdict(lyric_result, ['lyric'], '') or '') or 'NULL'
                     song_info.raw_data['lyric'] = lyric_result if lyric_result else song_info.raw_data['lyric']
                     song_info.lyric = lyric if (lyric and (lyric not in {'NULL'})) else song_info.lyric
