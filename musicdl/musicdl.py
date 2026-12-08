@@ -48,14 +48,15 @@ class MusicClient():
     def __init__(self, music_sources: list = [], init_music_clients_cfg: dict = {}, clients_threadings: dict = {}, requests_overrides: dict = {}, search_rules: dict = {}):
         # prepare and assert
         music_sources = [music_sources] if isinstance(music_sources, str) else music_sources
-        assert isinstance(music_sources, Iterable) and isinstance(init_music_clients_cfg, dict) and isinstance(clients_threadings, dict) and isinstance(requests_overrides, dict) and isinstance(search_rules, dict)
+        if not (isinstance(music_sources, Iterable) and isinstance(init_music_clients_cfg, dict) and isinstance(clients_threadings, dict) and isinstance(requests_overrides, dict) and isinstance(search_rules, dict)):
+            raise TypeError('invalid MusicClient arguments')
         music_sources, init_music_clients_cfg, clients_threadings, requests_overrides, search_rules = copy.deepcopy(music_sources), copy.deepcopy(init_music_clients_cfg), copy.deepcopy(clients_threadings), copy.deepcopy(requests_overrides), copy.deepcopy(search_rules)
         # set attributes
         self.work_dirs = {}
         self.search_rules = search_rules
         self.clients_threadings = clients_threadings
         self.requests_overrides = requests_overrides
-        self.music_sources = list(set(music_sources if music_sources else DEFAULT_MUSIC_SOURCES))
+        self.music_sources = list(dict.fromkeys(music_sources if music_sources else DEFAULT_MUSIC_SOURCES))
         # init
         self.logger_handle = LoggerHandle(); self.music_clients: dict[str, BaseMusicClient] = dict()
         for music_source in self.music_sources:
@@ -71,11 +72,12 @@ class MusicClient():
             if music_source not in self.clients_threadings: self.clients_threadings[music_source] = 5 if music_source not in {'GDStudioMusicClient'} else 10
             if music_source not in self.requests_overrides: self.requests_overrides[music_source] = {}
             if music_source not in self.search_rules: self.search_rules[music_source] = {}
-        assert self.music_clients, f'Invalid "music_sources", elements in "music_sources" should be in ({", ".join(MusicClientBuilder.REGISTERED_MODULES.keys())})'
+        if not self.music_clients:
+            raise ValueError(f'Invalid "music_sources", elements in "music_sources" should be in ({", ".join(MusicClientBuilder.REGISTERED_MODULES.keys())})')
     '''printbasicinfo'''
     def printbasicinfo(self):
         printfullline(ch='-')
-        print(BASIC_INFO % (__version__, ', '.join([f'"{v} for {k}"' for k, v in self.work_dirs.items()])))
+        print(BASIC_INFO % (__version__, ', '.join([f'"{v}" for {k}' for k, v in self.work_dirs.items()])))
         printfullline(ch='-')
     '''printandselectsearchresults'''
     def printandselectsearchresults(self, search_results: dict[str, list[SongInfo]]) -> list[SongInfo]:
@@ -97,7 +99,10 @@ class MusicClient():
     '''startcmdui'''
     def startcmdui(self):
         while True:
-            self.printbasicinfo(); search_results = self.search(keyword=self.processinputs('Please enter keywords to search for songs: '))
+            self.printbasicinfo()
+            keyword = self.processinputs('Please enter keywords to search for songs: ')
+            if keyword is None: continue
+            search_results = self.search(keyword=keyword)
             selected_song_infos, final_selected_song_infos = self.printandselectsearchresults(search_results=search_results), []
             for song_info in selected_song_infos:
                 final_selected_song_infos.extend(self.printandselectsearchresults({song_info.source: song_info.episodes})) if song_info.episodes else final_selected_song_infos.append(song_info)
@@ -113,17 +118,33 @@ class MusicClient():
                 except Exception as err: self.logger_handle.error(f'MusicClient.{ms}.search >>> {keyword} (Error: {err})'); return ms, []
             with ThreadPoolExecutor(max_workers=max_workers) as ex: return dict(ex.map(search_func, self.music_sources))
     '''download'''
-    def download(self, song_infos: list[dict[SongInfo]] | dict[str, list[SongInfo]]) -> list[SongInfo]:
+    def download(self, song_infos) -> list[SongInfo]:
         classified_song_infos: dict[str, list[SongInfo]] = {}; downloaded_song_infos: list[SongInfo] = []
-        song_infos: list[SongInfo] = song_infos if isinstance(song_infos, list) else list(chain.from_iterable(song_infos.values()))
-        for song_info in song_infos: classified_song_infos.setdefault(song_info.source, []).append(song_info)
+        items = song_infos if isinstance(song_infos, list) else list(chain.from_iterable((song_infos or {}).values())) if isinstance(song_infos, dict) else []
+        for item in items:
+            if isinstance(item, dict):
+                data = item.get('song_info') if isinstance(item.get('song_info'), dict) else item
+                try: song_info = SongInfo.fromdict(data)
+                except Exception: continue
+                if not song_info.source: song_info.source = item.get('source')
+                # todict() is redacted; a download needs a status marker.
+                if song_info.download_url and not (song_info.download_url_status or {}).get('ok'):
+                    song_info.download_url_status = {**(song_info.download_url_status or {}), 'ok': True}
+            else:
+                song_info = item
+            source = getattr(song_info, 'source', None)
+            if source not in self.music_clients:
+                self.logger_handle.warning(f'Skipping song from unknown/uninitialized source: {source}')
+                continue
+            classified_song_infos.setdefault(source, []).append(song_info)
         for source, source_song_infos in classified_song_infos.items():
-            downloaded_song_infos.extend(self.music_clients[source].download(song_infos=source_song_infos, num_threadings=self.clients_threadings[source], request_overrides=self.requests_overrides[source]))
+            downloaded_song_infos.extend(self.music_clients[source].download(song_infos=source_song_infos, num_threadings=self.clients_threadings.get(source, 5), request_overrides=self.requests_overrides.get(source, {})))
         return downloaded_song_infos
     '''parseplaylist'''
     def parseplaylist(self, playlist_url: str) -> list[SongInfo]:
         song_infos: list[SongInfo] = []
-        for source in list(self.music_clients.keys()):
+        for source in self.music_sources:
+            if source not in self.music_clients: continue
             with suppress(Exception): song_infos = self.music_clients[source].parseplaylist(playlist_url, request_overrides=self.requests_overrides[source])
             if len(song_infos := song_infos or []) > 0: break
         return (song_infos or [])
@@ -134,7 +155,7 @@ class MusicClient():
         # quit
         if user_input.lower() == 'q': self.logger_handle.info('Goodbye — thanks for using musicdl; come back anytime!'); sys.exit()
         # restart
-        elif user_input.lower() == 'r': self.startcmdui()
+        elif user_input.lower() == 'r': return None
         # common inputs
         else: return user_input
     '''str'''
@@ -154,7 +175,7 @@ class MusicClient():
 @click.option('-s', '--search-rules', '--search_rules', default=None, help='Search rules for each music client as a JSON string.', type=str, show_default=True)
 def MusicClientCMD(keyword: str, playlist_url: str, music_sources: str, init_music_clients_cfg: str, requests_overrides: str, clients_threadings: str, search_rules: str):
     # parse playlist url
-    assert keyword is None or playlist_url is None, '"playlist_url" and "keyword" could not be set simultaneously'
+    if keyword is not None and playlist_url is not None: raise click.UsageError('"playlist_url" and "keyword" could not be set simultaneously')
     # load json string
     safe_load_func = lambda s: (json_repair.loads(s) or {}) if s else {}
     init_music_clients_cfg = safe_load_func(init_music_clients_cfg); requests_overrides = safe_load_func(requests_overrides)

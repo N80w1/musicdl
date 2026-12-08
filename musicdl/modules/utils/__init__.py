@@ -1,18 +1,80 @@
-'''initialize'''
-from .data import SongInfo
-from .hls import HLSDownloader
-from .ip import RandomIPGenerator
-from .quarkparser import QuarkParser
-from .lanzouyparser import LanZouYParser
-from .songinfoutils import SongInfoUtils
-from .modulebuilder import BaseModuleBuilder
-from .hosts import obtainhostname, hostmatchessuffix
-from .importutils import optionalimport, optionalimportfrom
-from .cookies import cookies2dict, cookies2string, cachecookies
-from .lyric import WhisperLRC, LyricSearchClient, extractdurationsecondsfromlrc, cleanlrc
-from .logger import LoggerHandle, colorize, printtable, printfullline, smarttrunctable, cursorpickintable
-from .misc import AudioLinkTester, IOUtils, legalizestring, resp2json, isvalidresp, safeextractfromdict, usedownloadheaderscookies, useparseheaderscookies, usesearchheaderscookies, searchdictbykey, dedupkeeporder, hashablesth, safefunctioncall
-from .cmd import (
-    CmdArg, CmdOp, CommandBuilder, CommandModsApplier, FFmpegCommandFactory, FFprobeCommandFactory, MetaflacCommandFactory, NM3U8DLRECommandFactory, MP4BoxCommandFactory, Mp4DecryptCommandFactory, AmdecryptCommandFactory, FFprobeAudioCodecCommand, ExtractAudioFromVideoFFmpegCommand, ConvertImageToJpegFFmpegCommand, 
-    FFmpegDecryptRemuxCommand, MetaflacBlockCommand, MetaflacListPictureCommand, MetaflacRemovePictureCommand, MetaflacExportPictureCommand, MetaflacImportPictureCommand, NM3U8DLREDownloadCommand, MP4BoxAddCommand, Mp4DecryptCommand, AmdecryptCommand,
-)
+'''initialize (lazy)'''
+import importlib as _importlib
+
+_LAZY = {
+    'AmdecryptCommand': 'cmd',
+    'AmdecryptCommandFactory': 'cmd',
+    'AudioLinkTester': 'misc',
+    'BaseModuleBuilder': 'modulebuilder',
+    'CLIENT_COOKIE_DOMAINS': 'hosts',
+    'CmdArg': 'cmd',
+    'CmdOp': 'cmd',
+    'CommandBuilder': 'cmd',
+    'CommandModsApplier': 'cmd',
+    'ConvertImageToJpegFFmpegCommand': 'cmd',
+    'ExtractAudioFromVideoFFmpegCommand': 'cmd',
+    'FFmpegCommandFactory': 'cmd',
+    'FFmpegDecryptRemuxCommand': 'cmd',
+    'FFprobeAudioCodecCommand': 'cmd',
+    'FFprobeCommandFactory': 'cmd',
+    'HLSDownloader': 'hls',
+    'IOUtils': 'misc',
+    'LanZouYParser': 'lanzouyparser',
+    'LoggerHandle': 'logger',
+    'LyricSearchClient': 'lyric',
+    'MP4BoxAddCommand': 'cmd',
+    'MP4BoxCommandFactory': 'cmd',
+    'MetaflacBlockCommand': 'cmd',
+    'MetaflacCommandFactory': 'cmd',
+    'MetaflacExportPictureCommand': 'cmd',
+    'MetaflacImportPictureCommand': 'cmd',
+    'MetaflacListPictureCommand': 'cmd',
+    'MetaflacRemovePictureCommand': 'cmd',
+    'Mp4DecryptCommand': 'cmd',
+    'Mp4DecryptCommandFactory': 'cmd',
+    'NM3U8DLRECommandFactory': 'cmd',
+    'NM3U8DLREDownloadCommand': 'cmd',
+    'QuarkParser': 'quarkparser',
+    'RandomIPGenerator': 'ip',
+    'SongInfo': 'data',
+    'SongInfoUtils': 'songinfoutils',
+    'WhisperLRC': 'lyric',
+    'cachecookies': 'cookies',
+    'cleanlrc': 'lyric',
+    'colorize': 'logger',
+    'cookies2dict': 'cookies',
+    'cookies2string': 'cookies',
+    'cookiesallowedforurl': 'hosts',
+    'cursorpickintable': 'logger',
+    'dedupkeeporder': 'misc',
+    'extractdurationsecondsfromlrc': 'lyric',
+    'hashablesth': 'misc',
+    'hostmatchessuffix': 'hosts',
+    'isvalidresp': 'misc',
+    'legalizestring': 'misc',
+    'obtainhostname': 'hosts',
+    'optionalimport': 'importutils',
+    'optionalimportfrom': 'importutils',
+    'printfullline': 'logger',
+    'printtable': 'logger',
+    'resp2json': 'misc',
+    'safeextractfromdict': 'misc',
+    'safefunctioncall': 'misc',
+    'searchdictbykey': 'misc',
+    'smarttrunctable': 'logger',
+    'usedownloadheaderscookies': 'misc',
+    'useparseheaderscookies': 'misc',
+    'usesearchheaderscookies': 'misc',
+}
+__all__ = sorted(_LAZY)
+
+def __getattr__(name):
+    if name in _LAZY:
+        module = _importlib.import_module(f'.{_LAZY[name]}', __name__)
+        value = getattr(module, name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
+
+def __dir__():
+    return sorted(list(globals()) + list(_LAZY))

@@ -1,7 +1,15 @@
-'''initialize'''
-from .jbsou import JBSouMusicClient
-from .xiaobai import XiaoBaiMusicClient
-from .tunehub import TuneHubMusicClient
-from .mp3juice import MP3JuiceMusicClient
-from .gdstudio import GDStudioMusicClient
-from .myfreemp3 import MyFreeMP3MusicClient
+'''initialize (lazy)'''
+import importlib as _importlib
+_LAZY={
+    'JBSouMusicClient': 'jbsou',
+    'XiaoBaiMusicClient': 'xiaobai',
+    'TuneHubMusicClient': 'tunehub',
+    'MP3JuiceMusicClient': 'mp3juice',
+    'GDStudioMusicClient': 'gdstudio',
+    'MyFreeMP3MusicClient': 'myfreemp3',
+}
+def __getattr__(name):
+    if name in _LAZY:
+        module=_importlib.import_module(f'.{_LAZY[name]}',__name__); value=getattr(module,name); globals()[name]=value; return value
+    raise AttributeError(name)
+def __dir__(): return sorted(list(globals())+list(_LAZY))

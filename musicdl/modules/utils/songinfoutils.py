@@ -22,7 +22,6 @@ from mutagen.asf import ASF
 from .lyric import WhisperLRC
 from mutagen.aiff import AIFF
 from mutagen.wave import WAVE
-from mimetypes import guess_type
 from .logger import LoggerHandle
 from mutagen.mp4 import MP4Cover, MP4
 from mutagen.flac import Picture, FLAC
@@ -34,6 +33,10 @@ from mutagen.id3 import ID3, USLT, APIC, TIT2, TALB, TPE1, PictureType
 
 '''SongInfoUtils'''
 class SongInfoUtils:
+    # Hard caps so a hostile/broken server cannot exhaust memory via a
+    # cover image or a duration probe.
+    MAX_COVER_BYTES = 10 * 1024 * 1024
+    MAX_DURATION_PROBE_BYTES = 1024 * 1024
     '''supplsonginfothensavelyricsthenwritetags'''
     @staticmethod
     def supplsonginfothensavelyricsthenwritetags(song_info: SongInfo, logger_handle: LoggerHandle, disable_print: bool, auto_save_lyrics_then_write_tags: bool = True, enable_whisperlrc: bool = False) -> SongInfo:
@@ -201,23 +204,44 @@ class SongInfoUtils:
             return True
         # Not Match
         return False
+    '''_imagemimefrommagic'''
+    @staticmethod
+    def _imagemimefrommagic(data: bytes) -> str | None:
+        # Magic bytes only: Content-Type and file extension are attacker
+        # controlled and are never trusted to decide the image type.
+        if data.startswith(b"\xFF\xD8\xFF"): return "image/jpeg"
+        if data.startswith(b"\x89PNG\r\n\x1a\n"): return "image/png"
+        if data.startswith((b"GIF87a", b"GIF89a")): return "image/gif"
+        if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP": return "image/webp"
+        if data.startswith(b"BM"): return "image/bmp"
+        if len(data) >= 12 and data[4:8] == b"ftyp" and data[8:12] in {b"avif", b"avis"}: return "image/avif"
+        return None
     '''loadimagebytesandmime'''
     @staticmethod
-    def loadimagebytesandmime(cover: str | Path, *, timeout: int = 15) -> tuple[bytes, str]:
-        # naive judgement
+    def loadimagebytesandmime(cover: str | Path, *, timeout: int = 15, max_bytes: int = MAX_COVER_BYTES) -> tuple[bytes, str]:
         if not (cover_str := str(cover).strip()): raise ValueError("Empty cover")
-        # local path judgement
-        if not cover_str.startswith("http"): cover_path = Path(cover_str); data = cover_path.read_bytes(); mime = (guess_type(str(cover_path))[0] or "image/jpeg").split(";", 1)[0].lower(); return data, mime
-        # url judgement
-        (resp := requests.get(cover_str, timeout=timeout, headers={"User-Agent": "Mozilla/5.0"}, allow_redirects=True)).raise_for_status()
-        content_type = (resp.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
-        mime = (content_type or (guess_type(cover_str)[0] or "image/jpeg")).split(";", 1)[0].lower()
-        # minimal signature fallback
-        signature = (data := (resp.content or b""))[:8]
-        if signature.startswith(b"\xFF\xD8\xFF"): mime = "image/jpeg"
-        elif signature.startswith(b"\x89PNG\r\n\x1a\n"): mime = "image/png"
-        if not mime.startswith("image/"): raise ValueError(f"Not an image (Content-Type={content_type!r})")
-        # return
+        max_bytes = max(1, int(max_bytes))
+        if not cover_str.startswith(("http://", "https://")):
+            cover_path = Path(cover_str)
+            if cover_path.stat().st_size > max_bytes: raise ValueError(f"Cover too large: exceeds limit {max_bytes} bytes")
+            data = cover_path.read_bytes()
+        else:
+            resp = requests.get(cover_str, timeout=timeout, headers={"User-Agent": "Mozilla/5.0"}, allow_redirects=True, stream=True)
+            try:
+                resp.raise_for_status()
+                content_length = resp.headers.get("Content-Length") if getattr(resp, "headers", None) is not None else None
+                if content_length is not None and str(content_length).strip().isdigit() and int(content_length) > max_bytes: raise ValueError(f"Cover too large: {content_length} bytes > limit {max_bytes}")
+                chunks, total = [], 0
+                for chunk in resp.iter_content(chunk_size=64 * 1024):
+                    if not chunk: continue
+                    total += len(chunk)
+                    if total > max_bytes: raise ValueError(f"Cover too large: exceeds limit {max_bytes} bytes")
+                    chunks.append(chunk)
+                data = b"".join(chunks)
+            finally:
+                resp.close()
+        if len(data) > max_bytes: raise ValueError(f"Cover too large: exceeds limit {max_bytes} bytes")
+        if not (mime := SongInfoUtils._imagemimefrommagic(data)): raise ValueError("Not a recognised image (magic-byte check failed)")
         return data, mime
     '''normalizetext'''
     @staticmethod
@@ -271,9 +295,33 @@ class SongInfoUtils:
     '''estimatedurationwithfilelink'''
     @staticmethod
     def estimatedurationwithfilelink(filelink: str = '', headers: dict = None, request_overrides: dict = None):
+        # Only a bounded prefix is fetched (Range request, capped read even
+        # if the server ignores Range): the whole file is never loaded into
+        # memory.  Formats whose duration metadata sits beyond the prefix
+        # (e.g. an MP4 moov atom at the end) therefore yield 0, which
+        # callers already treat as "unknown duration".
         headers, request_overrides = dict(headers or {}), dict(request_overrides or {})
-        try: (resp := requests.get(filelink, headers=headers, timeout=10, **request_overrides)).raise_for_status(); audio: FLAC = MutagenFile(BytesIO(resp.content)); return int(getattr(audio.info, "length", 0))
-        except Exception: return 0
+        request_overrides.pop('stream', None)
+        override_headers = request_overrides.pop('headers', None) or {}
+        merged_headers = {**override_headers, **headers, 'Range': f'bytes=0-{SongInfoUtils.MAX_DURATION_PROBE_BYTES - 1}'}
+        timeout = request_overrides.pop('timeout', 10)
+        try:
+            resp = requests.get(filelink, headers=merged_headers, timeout=timeout, stream=True, **request_overrides)
+            try:
+                resp.raise_for_status()
+                chunks, total = [], 0
+                for chunk in resp.iter_content(chunk_size=64 * 1024):
+                    if not chunk: continue
+                    if (remain := SongInfoUtils.MAX_DURATION_PROBE_BYTES - total) <= 0: break
+                    chunks.append(chunk[:remain]); total += min(len(chunk), remain)
+                    if total >= SongInfoUtils.MAX_DURATION_PROBE_BYTES: break
+                data = b"".join(chunks)
+            finally:
+                resp.close()
+            audio = MutagenFile(BytesIO(data))
+            return int(getattr(getattr(audio, "info", None), "length", 0) or 0)
+        except Exception:
+            return 0
     '''seconds2hms'''
     @staticmethod
     def seconds2hms(seconds: int):

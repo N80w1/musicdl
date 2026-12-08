@@ -11,6 +11,8 @@ import re
 import os
 import shutil
 import logging
+import threading
+import logging.handlers
 import collections.abc
 import tabulate as tabmod
 from wcwidth import wcswidth
@@ -40,24 +42,81 @@ COLORS = {'red': '\033[31m', 'green': '\033[32m', 'yellow': '\033[33m', 'blue': 
 '''LoggerHandle'''
 class LoggerHandle():
     appname, appauthor = 'musicdl', 'zcjin'
-    os.makedirs((log_dir := user_log_dir(appname=appname, appauthor=appauthor)), exist_ok=True)
+    # Path strings only: importing this module creates no directory, no
+    # file and no handler.  Everything is set up lazily on first use.
+    log_dir = user_log_dir(appname=appname, appauthor=appauthor)
     log_file_path = os.path.join(log_dir, "musicdl.log")
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s", handlers=[logging.FileHandler(log_file_path, encoding="utf-8"), logging.StreamHandler()])
+    _initialized = False
+    _init_lock = threading.Lock()
+    _file_handlers: list = []
+    # Query/header names whose values must never reach a log file.
+    _SENSITIVE_NAMES = (r'token|access[_-]?token|refresh[_-]?token|id[_-]?token|cookie|set-cookie|'
+                        r'api[_-]?key|apikey|key|secret|password|passwd|pwd|auth|authorization|'
+                        r'signature|sig|session|sessionid|credential|private[_-]?key')
+    _QUERY_RE = re.compile(r'(?i)([?&](?:' + _SENSITIVE_NAMES + r')=)[^&\s\"\'<>#]+')
+    _HEADER_RE = re.compile(r'(?i)\b(authorization|cookie|set-cookie|x-api-key)(\s*[:=]\s*)[^\r\n,;]+')
+    _BEARER_RE = re.compile(r'(?i)\b(Bearer\s+)[A-Za-z0-9._~+/=-]+')
+    '''_redact'''
+    @staticmethod
+    def _redact(message) -> str:
+        text = str(message)
+        text = LoggerHandle._QUERY_RE.sub(r'\1***', text)
+        text = LoggerHandle._HEADER_RE.sub(r'\1\2***', text)
+        return LoggerHandle._BEARER_RE.sub(r'\1***', text)
+    '''_ensureinitialized'''
+    @staticmethod
+    def _ensureinitialized():
+        if LoggerHandle._initialized: return logging.getLogger(LoggerHandle.appname)
+        with LoggerHandle._init_lock:
+            logger = logging.getLogger(LoggerHandle.appname)
+            if not LoggerHandle._initialized:
+                os.makedirs(LoggerHandle.log_dir, exist_ok=True)
+                formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+                file_handler = logging.handlers.RotatingFileHandler(LoggerHandle.log_file_path, maxBytes=5 * 1024 * 1024, backupCount=3, encoding="utf-8")
+                file_handler.setFormatter(formatter); file_handler._musicdl_file_handler = True
+                stream_handler = logging.StreamHandler(); stream_handler.setFormatter(formatter); stream_handler._musicdl_stream_handler = True
+                # Drop handlers from any earlier setup of this logger so a
+                # re-initialisation cannot duplicate every line.
+                for handler in list(logger.handlers):
+                    if getattr(handler, '_musicdl_file_handler', False) or getattr(handler, '_musicdl_stream_handler', False):
+                        logger.removeHandler(handler)
+                        try: handler.close()
+                        except Exception: pass
+                logger.addHandler(file_handler); logger.addHandler(stream_handler)
+                logger.setLevel(logging.INFO); logger.propagate = False
+                LoggerHandle._file_handlers = [file_handler]
+                LoggerHandle._initialized = True
+            return logger
     '''log'''
     @staticmethod
-    def log(level, message): logging.getLogger(LoggerHandle.appname).log(level, str(message))
+    def log(level, message, disable_print: bool = False):
+        # Redaction happens here, once, for both console and file output.
+        message = LoggerHandle._redact(message)
+        logger = LoggerHandle._ensureinitialized()
+        if not disable_print:
+            logger.log(level, message); return
+        # File only (no console): emit through the rotating file handler,
+        # whose internal lock makes this thread-safe, instead of appending
+        # to the file by hand.
+        record = logger.makeRecord(logger.name, level, __file__, 0, message, (), None)
+        for handler in list(LoggerHandle._file_handlers):
+            if level >= handler.level: handler.handle(record)
     '''debug'''
     @staticmethod
-    def debug(message: str, disable_print: bool = False): message = str(message); open(LoggerHandle.log_file_path, 'a', encoding='utf-8').write(message + '\n') if disable_print else LoggerHandle.log(logging.DEBUG, message)
+    def debug(message: str, disable_print: bool = False): LoggerHandle.log(logging.DEBUG, message, disable_print=disable_print)
     '''info'''
     @staticmethod
-    def info(message: str, disable_print: bool = False): message = str(message); open(LoggerHandle.log_file_path, 'a', encoding='utf-8').write(message + '\n') if disable_print else LoggerHandle.log(logging.INFO, message)
+    def info(message: str, disable_print: bool = False): LoggerHandle.log(logging.INFO, message, disable_print=disable_print)
     '''warning'''
     @staticmethod
-    def warning(message: str, disable_print: bool = False): message = str(message); open(LoggerHandle.log_file_path, 'a', encoding='utf-8').write(message + '\n') if disable_print else LoggerHandle.log(logging.WARNING, message if '\033[31m' in message else colorize(message, 'red'))
+    def warning(message: str, disable_print: bool = False):
+        message = str(message)
+        LoggerHandle.log(logging.WARNING, message if (disable_print or '\033[31m' in message) else colorize(message, 'red'), disable_print=disable_print)
     '''error'''
     @staticmethod
-    def error(message: str, disable_print: bool = False): message = str(message); open(LoggerHandle.log_file_path, 'a', encoding='utf-8').write(message + '\n') if disable_print else LoggerHandle.log(logging.ERROR, message if '\033[31m' in message else colorize(message, 'red'))
+    def error(message: str, disable_print: bool = False):
+        message = str(message)
+        LoggerHandle.log(logging.ERROR, message if (disable_print or '\033[31m' in message) else colorize(message, 'red'), disable_print=disable_print)
 
 
 '''colorize'''

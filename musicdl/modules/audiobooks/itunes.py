@@ -21,6 +21,17 @@ from ..utils import legalizestring, resp2json, usesearchheaderscookies, safeextr
 '''ITunesMusicClient'''
 class ITunesMusicClient(BaseMusicClient):
     source = 'ITunesMusicClient'
+    MAX_FEED_XML_BYTES = 5 * 1024 * 1024
+    '''_parsexmlsafely'''
+    @staticmethod
+    def _parsexmlsafely(content):
+        # Size cap + no DOCTYPE/ENTITY (XXE / entity-expansion guard);
+        # any failure is a graceful None, never an exception to callers.
+        if not content or len(content) > ITunesMusicClient.MAX_FEED_XML_BYTES: return None
+        lowered = content.lower() if isinstance(content, (bytes, bytearray)) else str(content).lower().encode('utf-8', errors='ignore')
+        if b'<!doctype' in lowered or b'<!entity' in lowered: return None
+        try: return ET.fromstring(content)
+        except Exception: return None
     ALLOWED_SEARCH_TYPES = ['podcast']
     def __init__(self, allowed_search_types: list = None, **kwargs: Unpack[BaseMusicClientKwargs]):
         self.allowed_search_types = list(set(allowed_search_types or ITunesMusicClient.ALLOWED_SEARCH_TYPES))
@@ -62,9 +73,11 @@ class ITunesMusicClient(BaseMusicClient):
             download_album_pid = progress.add_task(f"{self.source}.p{main_page_no}._parsebypodcast >>> (0/1) pages downloaded in album {album_id}", total=1)
             with suppress(Exception): feed_resp = None; (feed_resp := self.get(search_result['feedUrl'], timeout=10)).raise_for_status()
             if not locals().get('feed_resp') or not hasattr(locals().get('feed_resp'), 'text'): continue
+            if (root := ITunesMusicClient._parsexmlsafely(feed_resp.content)) is None: continue
             download_results.append(feed_resp.content); progress.advance(download_album_pid, 1); progress.update(download_album_pid, description=f"{self.source}.p{main_page_no}._parsebypodcast >>> (1/1) pages downloaded in album {album_id}")
             # --parse tracks in this album one by one
-            tracks_in_this_album, channel = (root := ET.fromstring(feed_resp.content)).findall('./channel/item'), root.find('./channel')
+            tracks_in_this_album, channel = root.findall('./channel/item'), root.find('./channel')
+            if channel is None: continue
             album_info = {"album_title": channel.findtext('title', default='NULL'), "album_author": channel.findtext('itunes:author', namespaces=namespaces), "album_cover": None}
             if (album_image_node := channel.find('itunes:image', namespaces)) is not None: album_info["album_cover"] = album_image_node.get('href')
             download_album_pid = progress.add_task(f"{self.source}.p{main_page_no}._parsebypodcast >>> (0/{len(tracks_in_this_album)}) episodes completed in album {album_id}", total=len(tracks_in_this_album))

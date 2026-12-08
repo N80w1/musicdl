@@ -23,7 +23,7 @@ import concurrent.futures as cf
 from pathlib import Path
 from .misc import IOUtils
 from .logger import LoggerHandle
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 from dataclasses import dataclass
 from rich.progress import Progress
 from collections.abc import Iterable
@@ -89,8 +89,11 @@ class DownloadReport:
 
 '''HLSDownloader'''
 class HLSDownloader:
-    def __init__(self, output_dir: str = "downloads", proxies: Optional[Dict[str, str]] = None, headers: Optional[Dict[str, str]] = None, cookies: Optional[Dict[str, str]] = None, timeout: Tuple[float, float] = (10.0, 30.0), verify_tls: bool = True, concurrency: int = 16, backoff_base: float = 0.6, 
-                 max_retries: int = 8, backoff_cap: float = 10.0, chunk_size: int = 1024 * 256, strict_key_length: bool = False, logger_handle: Optional[LoggerHandle] = None, disable_print: bool = False, request_overrides: Optional[Dict[str, Any]] = None, ffmpeg_path: Optional[str] = None) -> None:
+    # Headers that must only be sent to a playlist host or an allowed domain.
+    SENSITIVE_HEADERS = {'authorization', 'cookie', 'proxy-authorization'}
+    def __init__(self, output_dir: str = "downloads", proxies: Optional[Dict[str, str]] = None, headers: Optional[Dict[str, str]] = None, cookies: Optional[Dict[str, str]] = None, timeout: Tuple[float, float] = (10.0, 30.0), verify_tls: bool = True, concurrency: int = 16, backoff_base: float = 0.6,
+                 max_retries: int = 8, backoff_cap: float = 10.0, chunk_size: int = 1024 * 256, strict_key_length: bool = True, logger_handle: Optional[LoggerHandle] = None, disable_print: bool = False, request_overrides: Optional[Dict[str, Any]] = None, ffmpeg_path: Optional[str] = None,
+                 allowed_cookie_domains: Optional[Any] = None, max_playlist_bytes: int = 5 * 1024 * 1024, max_segment_bytes: int = 128 * 1024 * 1024, max_key_bytes: int = 4096, max_map_bytes: int = 16 * 1024 * 1024) -> None:
         self.output_dir = os.path.abspath(output_dir); IOUtils.touchdir(self.output_dir)
         self.proxies = proxies or {}
         self.headers = headers or {}
@@ -104,6 +107,21 @@ class HLSDownloader:
         self.chunk_size = int(chunk_size)
         self.strict_key_length = bool(strict_key_length)
         self.request_overrides = copy.deepcopy(request_overrides or {})
+        # A verify=False smuggled in via request_overrides must never disable
+        # TLS verification; verify_tls (default True) is the only switch.
+        self.request_overrides.pop('verify', None)
+        # Cookies / sensitive headers go only to hosts of playlists this
+        # downloader was asked to load (registered in loadm3u8) or to these
+        # domains (exact host or subdomain).  Cross-domain segment/key/map
+        # URLs get them stripped.
+        if isinstance(allowed_cookie_domains, str): allowed_cookie_domains = [allowed_cookie_domains]
+        self.allowed_cookie_domains = tuple(sorted({str(d).strip().lower().lstrip('.') for d in (allowed_cookie_domains or []) if str(d).strip()}))
+        self.max_playlist_bytes = max(1, int(max_playlist_bytes))
+        self.max_segment_bytes = max(1, int(max_segment_bytes))
+        self.max_key_bytes = max(1, int(max_key_bytes))
+        self.max_map_bytes = max(1, int(max_map_bytes))
+        self._trusted_hosts: set = set()
+        self._trusted_hosts_lock = threading.Lock()
         self.logger_handle = logger_handle or LoggerHandle()
         self.disable_print = disable_print
         self.ffmpeg_path = ffmpeg_path or shutil.which("ffmpeg")
@@ -124,8 +142,24 @@ class HLSDownloader:
         return DownloadReport(playlist_url=m3u8_url, media_playlist_url=getattr(media_playlist, "_source_uri", None) or m3u8_url, segment_count=len(segments), temp_dir=temp_dir_for_report, merged_path=merged_path if keep_temp else "", final_path=final_path, source_extension=source_extension, final_extension=final_extension, used_ffmpeg=used_ffmpeg, selected_variant=selected_variant)
     '''loadm3u8'''
     def loadm3u8(self, url: str) -> m3u8.M3U8:
+        # The caller explicitly asked for this playlist, so its host may
+        # receive cookies/sensitive headers; hosts merely referenced by a
+        # playlist (segments, keys, maps) may not, unless allowed above.
+        if (host := self._hostname(url)):
+            with self._trusted_hosts_lock: self._trusted_hosts.add(host)
         setattr((playlist := m3u8.loads(self.gettext(url), uri=url)), "_source_uri", url)
         return playlist
+    '''_hostname'''
+    @staticmethod
+    def _hostname(url: Optional[str]) -> str:
+        try: return (urlsplit(str(url or '')).hostname or '').lower()
+        except Exception: return ''
+    '''_hostallowedforsensitive'''
+    def _hostallowedforsensitive(self, url: str) -> bool:
+        if not (host := self._hostname(url)): return False
+        with self._trusted_hosts_lock:
+            if host in self._trusted_hosts: return True
+        return any(host == domain or host.endswith('.' + domain) for domain in self.allowed_cookie_domains)
     '''resolvemediaplaylist'''
     def resolvemediaplaylist(self, playlist: m3u8.M3U8, original_url: str, quality: Union[str, int, Callable[[List[VariantInfo]], int]]) -> Tuple[m3u8.M3U8, Optional[VariantInfo]]:
         if getattr(playlist, "segments", None): return playlist, None
@@ -184,12 +218,12 @@ class HLSDownloader:
             if os.path.exists(output_file) and os.path.getsize(output_file) > 0: return spec.index, output_file
             self.atomicwrite(output_file, self.downloadsegmentpayload(spec))
             return spec.index, output_file
-        total = len(segments); segment_paths: List[Optional[str]] = [None] * total; exceptions: List[BaseException] = []
+        total = len(segments); segment_paths: List[Optional[str]] = [None] * total; exceptions: List[Exception] = []
         with cf.ThreadPoolExecutor(max_workers=self.concurrency) as executor:
             futures = [executor.submit(worker, spec) for spec in segments]
             for future in cf.as_completed(futures):
                 try: index, path = future.result(); segment_paths[index] = path
-                except BaseException as exc: exceptions.append(exc)
+                except Exception as exc: exceptions.append(exc)
                 finally: progress.advance(progress_id, 1); progress.update(progress_id, description=f"HLSDownloader._downloadallsegments >>> Completed ({int(progress.tasks[progress_id].completed)}/{len(segments)}) Segments")
         if exceptions: raise RuntimeError(f"Segment download failed: {exceptions[0]}") from exceptions[0]
         return [p for p in segment_paths if p is not None]
@@ -252,40 +286,76 @@ class HLSDownloader:
         return str(Path(merged_path).with_name(Path(merged_path).stem + target_extension))
     '''getsession'''
     def getsession(self) -> requests.Session:
-        if (session := getattr(self._tls, "session", None)) is None: (session := requests.Session()).headers.update(self.headers); session.cookies.update(dict(self.cookies or {})); self._tls.session = session
+        # Deliberately no cookies and no headers on the shared session:
+        # both are attached per-request in request() after the domain
+        # check, so they cannot leak to cross-domain segment/key hosts.
+        if (session := getattr(self._tls, "session", None)) is None: session = requests.Session(); self._tls.session = session
         return session
     '''request'''
     def request(self, url: str, method: str = "GET", headers: Optional[Dict[str, str]] = None, stream: bool = False, **kwargs: Any) -> requests.Response:
         (extra := copy.deepcopy(self.request_overrides)).update(kwargs)
-        session = self.getsession(); (merged_headers := dict(self.headers)).update(headers or {}); last_error: Optional[BaseException] = None
+        # TLS verification cannot be turned off per-request.
+        extra.pop('verify', None)
+        timeout = extra.pop('timeout', self.timeout); proxies = extra.pop('proxies', self.proxies)
+        override_headers = extra.pop('headers', None) or {}
+        override_cookies = extra.pop('cookies', None)
+        session = self.getsession()
+        (merged_headers := dict(self.headers)).update(override_headers); merged_headers.update(headers or {})
+        cookies = dict(self.cookies or {}) if override_cookies is None else dict(override_cookies or {})
+        if not self._hostallowedforsensitive(url):
+            cookies = {}
+            merged_headers = {k: v for k, v in merged_headers.items() if str(k).lower() not in self.SENSITIVE_HEADERS}
+        last_error: Optional[Exception] = None
         for attempt in range(1, self.max_retries + 1):
-            try: (resp := session.request(method=method, url=url, headers=merged_headers, proxies=self.proxies, timeout=self.timeout, verify=self.verify_tls, stream=stream, **extra)).raise_for_status(); return resp
-            except BaseException as exc: last_error = exc; delay = min(self.backoff_cap, self.backoff_base * (2 ** (attempt - 1))); delay += 0.1 * delay * (0.5 - (time.time() % 1)); time.sleep(max(0.0, delay))
+            try: (resp := session.request(method=method, url=url, headers=merged_headers, cookies=cookies, proxies=proxies, timeout=timeout, verify=self.verify_tls, stream=stream, **extra)).raise_for_status(); return resp
+            except Exception as exc:
+                # KeyboardInterrupt/SystemExit are BaseException, not caught
+                # here, so they abort immediately instead of being retried.
+                last_error = exc
+                if attempt >= self.max_retries: break
+                delay = min(self.backoff_cap, self.backoff_base * (2 ** (attempt - 1))); delay += 0.1 * delay * (0.5 - (time.time() % 1)); time.sleep(max(0.0, delay))
         raise RuntimeError(f"Request failed after retries: {url}\nLast error: {last_error}")
     '''gettext'''
     def gettext(self, url: str) -> str:
-        try: return (resp := self.request(url, stream=False)).text
+        resp = self.request(url, stream=True)
+        try:
+            data = self._readlimited(resp, self.max_playlist_bytes, 'playlist')
+            return data.decode(resp.encoding or 'utf-8', errors='replace')
         finally: resp.close()
+    '''_readlimited'''
+    def _readlimited(self, resp: requests.Response, max_bytes: int, what: str) -> bytes:
+        content_length = resp.headers.get('Content-Length') if getattr(resp, 'headers', None) is not None else None
+        if content_length is not None and str(content_length).strip().isdigit() and int(content_length) > max_bytes: raise ValueError(f"HLS {what} too large: {content_length} bytes > limit {max_bytes}")
+        chunks, total = [], 0
+        for chunk in resp.iter_content(chunk_size=self.chunk_size):
+            if not chunk: continue
+            total += len(chunk)
+            if total > max_bytes: raise ValueError(f"HLS {what} too large: exceeds limit {max_bytes} bytes")
+            chunks.append(chunk)
+        return b"".join(chunks)
     '''fetchbytes'''
-    def fetchbytes(self, url: str, byterange: Optional[str]) -> bytes:
+    def fetchbytes(self, url: str, byterange: Optional[str], max_bytes: Optional[int] = None, what: str = 'segment') -> bytes:
         headers: Dict[str, str] = {} if not byterange else (lambda t: {"Range": f"bytes={t[1]}-{t[1] + t[0] - 1}"})(self.parsebyterange(byterange))
         resp = self.request(url, headers=headers, stream=True)
-        try: return b"".join(chunk for chunk in resp.iter_content(chunk_size=self.chunk_size) if chunk)
+        try: return self._readlimited(resp, self.max_segment_bytes if max_bytes is None else max_bytes, what)
         finally: resp.close()
     '''getkeybytes'''
     def getkeybytes(self, key_uri: str) -> bytes:
-        if key_uri.startswith("data:"): return (base64.b64decode(key_uri.split("base64,", 1)[1]) if "base64," in key_uri else key_uri.split(",", 1)[1].encode("utf-8", errors="ignore") if "," in key_uri else (_ for _ in ()).throw(ValueError("Unsupported data: key URI")))
+        if key_uri.startswith("data:"):
+            data = (base64.b64decode(key_uri.split("base64,", 1)[1]) if "base64," in key_uri else key_uri.split(",", 1)[1].encode("utf-8", errors="ignore") if "," in key_uri else (_ for _ in ()).throw(ValueError("Unsupported data: key URI")))
+            if len(data) > self.max_key_bytes: raise ValueError(f"HLS key too large: {len(data)} bytes > limit {self.max_key_bytes}")
+            return data
         if key_uri.startswith("skd://"): raise NotImplementedError("skd:// indicates DRM and is not supported.")
         with self._key_cache_lock:
             if (cached := self._key_cache.get(key_uri)) is not None: return cached
-        with self._key_cache_lock: self._key_cache[key_uri] = (data := self.fetchbytes(key_uri, None))
+        with self._key_cache_lock: self._key_cache[key_uri] = (data := self.fetchbytes(key_uri, None, max_bytes=self.max_key_bytes, what='key'))
         return data
     '''getmapbytes'''
     def getmapbytes(self, map_spec: MapSpec) -> bytes:
         key = f"{map_spec.uri}|{map_spec.byterange or ''}"
         with self._map_cache_lock:
             if (cached := self._map_cache.get(key)) is not None: return cached
-        data = self.fetchbytes(map_spec.uri, map_spec.byterange)
+        data = self.fetchbytes(map_spec.uri, map_spec.byterange, max_bytes=self.max_map_bytes, what='init map')
         with self._map_cache_lock: self._map_cache[key] = data
         return data
     '''classifyencryptionmethod'''

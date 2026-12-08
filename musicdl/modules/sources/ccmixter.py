@@ -23,6 +23,19 @@ from ..utils import legalizestring, usesearchheaderscookies, useparseheaderscook
 '''CCMixterMusicClient'''
 class CCMixterMusicClient(BaseMusicClient):
     source = 'CCMixterMusicClient'
+    MAX_XML_BYTES = 5 * 1024 * 1024
+    '''_parsexmlsafely'''
+    @staticmethod
+    def _parsexmlsafely(content):
+        # Size cap + no DOCTYPE/ENTITY (XXE / entity-expansion guard);
+        # any failure is a graceful None, never an exception to callers.
+        if not content: return None
+        raw = content if isinstance(content, (bytes, bytearray)) else str(content).encode('utf-8', errors='ignore')
+        if len(raw) > CCMixterMusicClient.MAX_XML_BYTES: return None
+        lowered = raw.lower()
+        if b'<!doctype' in lowered or b'<!entity' in lowered: return None
+        try: return ET.fromstring(content)
+        except Exception: return None
     def __init__(self, **kwargs: Unpack[BaseMusicClientKwargs]):
         super(CCMixterMusicClient, self).__init__(**kwargs)
         self.default_search_headers = {"accept": "application/xspf+xml, application/xml, text/xml, */*", "referer": "https://ccmixter.org/", "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36"}
@@ -45,7 +58,8 @@ class CCMixterMusicClient(BaseMusicClient):
         return search_urls
     '''_formatsearchresults'''
     def _formatsearchresults(self, xspf_text: str):
-        root, search_results = ET.fromstring(xspf_text), []
+        if (root := CCMixterMusicClient._parsexmlsafely(xspf_text)) is None: return []
+        search_results = []
         gettext_func = lambda node, tag: next((str(child.text or '').strip() for child in list(node) if child.tag.rsplit('}', 1)[-1] == tag), '')
         for track in [node for node in root.iter() if node.tag.rsplit('}', 1)[-1] == 'track']:
             if not (locations := [str(node.text or '').strip() for node in list(track) if node.tag.rsplit('}', 1)[-1] == 'location' and str(node.text or '').strip().startswith('http')]): continue

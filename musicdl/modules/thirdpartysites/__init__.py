@@ -1,19 +1,27 @@
-'''initialize'''
-from .mitu import MituMusicClient
-from .kkws import KKWSMusicClient
-from .htqyy import HTQYYMusicClient
-from .mgmp3 import MGMP3MusicClient
-from .sgogo import SgogoMusicClient
-from .xmfwav import XMFWAVMusicClient
-from .twot58 import TwoT58MusicClient
-from .fangpi import FangpiMusicClient
-from .buguyy import BuguyyMusicClient
-from .gequke import GequkeMusicClient
-from .xiageba import XiagebaMusicClient
-from .leedodo import LeedodoMusicClient
-from .gequbao import GequbaoMusicClient
-from .gequhai import GequhaiMusicClient
-from .heishan import HeishanMusicClient
-from .yinyueku import YinyuekuMusicClient
-from .fivesong import FiveSongMusicClient
-from .yinyuedao import YinyuedaoMusicClient
+'''initialize (lazy)'''
+import importlib as _importlib
+_LAZY={
+    'MituMusicClient': 'mitu',
+    'KKWSMusicClient': 'kkws',
+    'HTQYYMusicClient': 'htqyy',
+    'MGMP3MusicClient': 'mgmp3',
+    'SgogoMusicClient': 'sgogo',
+    'XMFWAVMusicClient': 'xmfwav',
+    'TwoT58MusicClient': 'twot58',
+    'FangpiMusicClient': 'fangpi',
+    'BuguyyMusicClient': 'buguyy',
+    'GequkeMusicClient': 'gequke',
+    'XiagebaMusicClient': 'xiageba',
+    'LeedodoMusicClient': 'leedodo',
+    'GequbaoMusicClient': 'gequbao',
+    'GequhaiMusicClient': 'gequhai',
+    'HeishanMusicClient': 'heishan',
+    'YinyuekuMusicClient': 'yinyueku',
+    'FiveSongMusicClient': 'fivesong',
+    'YinyuedaoMusicClient': 'yinyuedao',
+}
+def __getattr__(name):
+    if name in _LAZY:
+        module=_importlib.import_module(f'.{_LAZY[name]}',__name__); value=getattr(module,name); globals()[name]=value; return value
+    raise AttributeError(name)
+def __dir__(): return sorted(list(globals())+list(_LAZY))

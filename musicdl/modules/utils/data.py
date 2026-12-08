@@ -53,10 +53,13 @@ class SongInfo:
     protocol: Optional[str] = 'HTTP' # should be in {'HTTP', 'HLS'}
     @property
     def with_valid_download_url(self) -> bool:
-        from ..utils.tidalutils import StreamUrl as TidalStreamObj
-        from ..utils.appleutils import DownloadItem as AppleStreamObj
         if self.episodes: return all([eps.with_valid_download_url for eps in self.episodes])
-        is_valid_download_url_format = self.download_url.startswith('http') if isinstance(self.download_url, str) else isinstance(self.download_url, (TidalStreamObj, AppleStreamObj))
+        if isinstance(self.download_url, str):
+            is_valid_download_url_format = self.download_url.startswith(('http://', 'https://'))
+        else:
+            # Non-string stream objects (TIDAL/Apple) are accepted by type name
+            # to avoid importing heavy optional utils on every check.
+            is_valid_download_url_format = type(self.download_url).__name__ in {'StreamUrl', 'DownloadItem'}
         is_downloadable, with_downloaded_contents = isinstance(self.download_url_status, dict) and self.download_url_status.get('ok'), bool(self.downloaded_contents)
         return bool(with_downloaded_contents or (is_valid_download_url_format and is_downloadable))
     # save info
@@ -64,11 +67,19 @@ class SongInfo:
     _save_path: Optional[str] = None
     @property
     def save_path(self) -> str:
-        if self._save_path is not None: return self.legalizepathlength(self._save_path)
-        sp, same_name_file_idx = os.path.join(self.work_dir, f"{self.song_name} - {self.identifier}.{self.ext.removeprefix('.')}"), 1
-        while os.path.exists(sp): sp = os.path.join(self.work_dir, f"{self.song_name} - {self.identifier} ({same_name_file_idx}).{self.ext.removeprefix('.')}"); same_name_file_idx += 1
-        self._save_path = sanitize_filepath(sp)
-        return self.legalizepathlength(self._save_path)
+        if self._save_path is not None:
+            if getattr(self, '_save_path_locked', False): return self._save_path
+            self._save_path = self.legalizepathlength(self._save_path)
+            self._save_path_locked = True
+            return self._save_path
+        ext = str(self.ext or 'mp3').lstrip('.') or 'mp3'
+        base = f"{self.song_name or 'unknown'} - {self.identifier or 'unknown'}"
+        sp, idx = os.path.join(self.work_dir or './', f"{base}.{ext}"), 1
+        while os.path.exists(sanitize_filepath(sp)):
+            sp = os.path.join(self.work_dir or './', f"{base} ({idx}).{ext}"); idx += 1
+        self._save_path = self.legalizepathlength(sanitize_filepath(sp))
+        self._save_path_locked = True
+        return self._save_path
     # identifier
     identifier: Optional[str] = None
     '''fieldnames'''
@@ -83,8 +94,27 @@ class SongInfo:
         return cls(**filtered)
     '''todict'''
     def todict(self) -> Dict[str, Any]:
-        converted_dict = {f.name: getattr(self, f.name) for f in fields(self)}
-        if self.episodes and isinstance(self.episodes, list): converted_dict['episodes'] = [e.todict() for e in self.episodes]
+        # Redacted, JSON-friendly view: never expose cookies, sensitive
+        # headers, raw credential-bearing payloads or downloaded bytes.
+        sensitive = {'cookie', 'cookies', 'authorization', 'token', 'access_token', 'refresh_token', 'password', 'secret', 'api_key', 'apikey'}
+        def clean(value):
+            if isinstance(value, dict):
+                return {k: clean(v) for k, v in value.items() if str(k).lower() not in sensitive}
+            if isinstance(value, (list, tuple)):
+                return [clean(v) for v in value]
+            if isinstance(value, (str, int, float, bool)) or value is None:
+                return value
+            return str(value)
+        converted_dict = {}
+        for f in fields(self):
+            if f.name in {'default_download_cookies', 'downloaded_contents', 'raw_data'}:
+                continue
+            if f.name == 'default_download_headers':
+                converted_dict[f.name] = {k: v for k, v in (self.default_download_headers or {}).items() if str(k).lower() not in sensitive}
+                continue
+            converted_dict[f.name] = clean(getattr(self, f.name))
+        if self.episodes and isinstance(self.episodes, list):
+            converted_dict['episodes'] = [e.todict() for e in self.episodes]
         return converted_dict
     '''update'''
     def update(self, data: Dict[str, Any] = None, **kwargs: Any) -> "SongInfo":
@@ -122,11 +152,16 @@ class SongInfo:
     '''legalizepathlength'''
     def legalizepathlength(self, save_path: str | Path, max_path: int = 240, keep_ext: bool = True, with_hash_suffix: bool = False):
         if (not (raw_path := str((save_path or "")).strip())) or (raw_path in {'NULL', 'null', 'None', 'none'}): return None
-        (output_dir := (src_path := Path(raw_path)).parent.resolve()).mkdir(parents=True, exist_ok=True)
-        ext, stem, digest = src_path.suffix if keep_ext else "", src_path.stem, hashlib.md5(str(src_path).encode("utf-8")).hexdigest()
-        for hash_len in (4, 6, 8, 10, 12):
-            hash_suffix = f"-{digest[:hash_len]}" if with_hash_suffix else ""
-            max_stem_len = max(1, max_path - (len(str(output_dir)) + 1 + len(hash_suffix) + len(ext)))
-            safe_stem = stem[:max_stem_len].rstrip(" .") or str(uuid.uuid4())[:hash_len]
-            if not os.path.exists((out_path := str(output_dir / f"{safe_stem}{hash_suffix}{ext}"))): break
-        return out_path
+        src_path = Path(raw_path)
+        output_dir = src_path.parent
+        ext, stem = (src_path.suffix if keep_ext else ""), src_path.stem
+        digest = hashlib.md5(str(src_path).encode("utf-8")).hexdigest()
+        for attempt in range(1000):
+            hash_suffix = f"-{digest[:8]}" if with_hash_suffix else ""
+            counter = "" if attempt == 0 else f" ({attempt})"
+            max_stem_len = max(1, max_path - (len(str(output_dir)) + 1 + len(hash_suffix) + len(counter) + len(ext)))
+            safe_stem = stem[:max_stem_len].rstrip(" .") or str(uuid.uuid4())[:8]
+            out_path = str(output_dir / f"{safe_stem}{hash_suffix}{counter}{ext}")
+            if not os.path.exists(out_path):
+                return out_path
+        return str(output_dir / f"{stem[:40]}-{uuid.uuid4().hex[:12]}{ext}")

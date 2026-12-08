@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 '''settings'''
 APPLE_MUSIC_HOSTS = {"music.apple.com", "geo.music.apple.com", "embed.music.apple.com", "itunes.apple.com", "geo.itunes.apple.com", "apple.com"}
 AUDIUS_MUSIC_HOSTS = {'audius.co', 'www.audius.co',}
-BODIAN_MUSIC_HOST = {"bodian.kuwo.cn", "h5app.kuwo.cn", "bd-api.kuwo.cn", "ab-bodian.kuwo.cn", "bodiancdn.kuwo.cn", "bodianimgcdn.kuwo.cn"}
+BODIAN_MUSIC_HOSTS = {"bodian.kuwo.cn", "h5app.kuwo.cn", "bd-api.kuwo.cn", "ab-bodian.kuwo.cn", "bodiancdn.kuwo.cn", "bodianimgcdn.kuwo.cn"}
 CCMIXTER_MUSIC_HOSTS = {"ccmixter.org", "www.ccmixter.org"}
 DEEZER_MUSIC_HOSTS = {"deezer.com", "www.deezer.com", "deezer.page.link",}
 FIVESING_MUSIC_HOSTS = {"5sing.kugou.com",}
@@ -57,3 +57,48 @@ def hostmatchessuffix(host: str | None, suffixes: set[str]) -> bool:
         s = s.lower().strip(".")
         if h == s or h.endswith("." + s): return True
     return False
+
+# Cookie allowlists: default/explicit user cookies are only sent to these
+# domain suffixes for each client. Third-party parser/download hosts are
+# deliberately absent, so cookies are stripped there.
+CLIENT_COOKIE_DOMAINS = {
+    'QQMusicClient': {'qq.com'},
+    'NeteaseMusicClient': {'163.com', '126.net'},
+    'KugouMusicClient': {'kugou.com'},
+    'KuwoMusicClient': {'kuwo.cn'},
+    'QianqianMusicClient': {'91q.com', 'taihe.com', 'baidu.com'},
+    'MiguMusicClient': {'migu.cn', 'nf.migu.cn'},
+    'BilibiliMusicClient': {'bilibili.com'},
+    'BodianMusicClient': {'kuwo.cn'},
+    'MOOVMusicClient': {'moov.hk', 'moov-music.com', 'now.com'},
+    'StreetVoiceMusicClient': {'streetvoice.cn'},
+    'SodaMusicClient': {'qishui.com', 'douyin.com'},
+    'FiveSingMusicClient': {'kugou.com'},
+    'YouTubeMusicClient': {'youtube.com', 'google.com'},
+    'JooxMusicClient': {'joox.com'},
+    'AppleMusicClient': {'apple.com'},
+    'JamendoMusicClient': {'jamendo.com'},
+    'SoundCloudMusicClient': {'soundcloud.com'},
+    'DeezerMusicClient': {'deezer.com'},
+    'QobuzMusicClient': {'qobuz.com'},
+    'SpotifyMusicClient': {'spotify.com'},
+    'TIDALMusicClient': {'tidal.com'},
+    'FMAMusicClient': {'freemusicarchive.org'},
+    'JioSaavnMusicClient': {'jiosaavn.com', 'saavn.com'},
+    'SunoMusicClient': {'suno.com', 'suno.ai'},
+    'WikimediaCommonsMusicClient': {'wikimedia.org'},
+    'AudiusMusicClient': {'audius.co'},
+    'CCMixterMusicClient': {'ccmixter.org'},
+    'OpenGameArtMusicClient': {'opengameart.org'},
+    'XimalayaMusicClient': {'ximalaya.com'},
+    'LizhiMusicClient': {'lizhi.fm'},
+    'QingtingMusicClient': {'qingting.fm', 'qtfm.cn'},
+    'LRTSMusicClient': {'lrts.me'},
+    'ITunesMusicClient': {'apple.com'},
+}
+
+
+'''cookiesallowedforurl'''
+def cookiesallowedforurl(url: str, allowed_domains) -> bool:
+    if not allowed_domains: return False
+    return hostmatchessuffix(obtainhostname(str(url or '')), set(allowed_domains))

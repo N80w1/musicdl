@@ -19,12 +19,13 @@ import requests
 import mimetypes
 import functools
 import puremagic
+import threading
 import subprocess
 import json_repair
 import unicodedata
 from pathlib import Path
 from bs4 import BeautifulSoup
-from contextlib import suppress
+from contextlib import suppress, contextmanager
 from pathlib import PurePosixPath
 from .importutils import optionalimport
 from urllib.parse import urlsplit, unquote
@@ -68,10 +69,26 @@ def legalizestring(string: str, fit_gbk: bool = True, max_len: int = 255, fit_ut
 
 
 '''resp2json'''
+# Upper bound for a JSON response body; anything larger is treated as no data
+# instead of being handed to a JSON parser (memory / parser DoS guard).
+MAX_RESP_JSON_BYTES = 10 * 1024 * 1024
 def resp2json(resp: requests.Response) -> dict:
     if not isinstance(resp, ((requests.Response, curl_cffi.requests.Response) if curl_cffi else requests.Response)): return {}
+    try:
+        content_length = resp.headers.get('Content-Length') if getattr(resp, 'headers', None) is not None else None
+        if content_length is not None and str(content_length).strip().isdigit() and int(content_length) > MAX_RESP_JSON_BYTES: return {}
+        content = resp.content or b''
+        if len(content) > MAX_RESP_JSON_BYTES: return {}
+    except Exception:
+        return {}
     try: return (resp.json() or {})
-    except Exception: return (json_repair.loads(resp.text) or {})
+    except Exception:
+        try:
+            text = resp.text or ''
+            if len(text) > MAX_RESP_JSON_BYTES: return {}
+            return (json_repair.loads(text) or {})
+        except Exception:
+            return {}
 
 
 '''isvalidresp'''
@@ -88,40 +105,90 @@ def safeextractfromdict(data, progressive_keys, default_value = None):
     return result
 
 
+# --- headers/cookies context isolation -------------------------------------
+# Interface for base.py (and any other reader):
+#   * ``self._tls_context`` is a ``threading.local()`` instance attribute,
+#     created lazily by the decorators below.  It is the ONLY place the
+#     decorators write to; the shared ``self.default_headers`` /
+#     ``self.default_cookies`` / ``self.enable_curl_cffi`` attributes are
+#     never mutated, so concurrent search/parse/download calls on one client
+#     instance cannot clobber each other.
+#   * While a decorated method runs, the current thread sees:
+#       _tls_context.mode               -> 'download' | 'parse' | 'search'
+#       _tls_context.default_headers    -> dict copy of
+#                                          self.default_<mode>_headers
+#       _tls_context.default_cookies    -> dict copy of
+#                                          self.default_<mode>_cookies,
+#                                          or None if the client has none
+#       _tls_context.enable_curl_cffi   -> self.enable_<mode>_curl_cffi,
+#                                          or None if the client has none
+#     ``None`` therefore means "not configured for this mode; fall back to
+#     the client's shared default_* value".
+#   * Previous values are restored on exit (including on exception), so
+#     nested decorated calls behave as a stack.  Outside any decorated
+#     call the attributes may be absent; readers must use
+#     ``getattr(ctx, 'default_headers', None)`` style access, or the
+#     ``currentheaderscookies()`` helper below.
+#   * ``self._initsession()`` (if present) is still invoked after the
+#     thread-local values are set, so it can build a per-thread session
+#     from ``self._tls_context``.
+_TLS_MISSING = object()
+_TLS_CREATE_LOCK = threading.Lock()
+def _gettlscontext(obj):
+    ctx = obj.__dict__.get('_tls_context') if hasattr(obj, '__dict__') else None
+    if isinstance(ctx, threading.local): return ctx
+    with _TLS_CREATE_LOCK:
+        ctx = obj.__dict__.get('_tls_context') if hasattr(obj, '__dict__') else None
+        if not isinstance(ctx, threading.local):
+            ctx = threading.local()
+            try: obj._tls_context = ctx
+            except Exception: pass
+    return ctx
+def currentheaderscookies(obj) -> dict:
+    """Snapshot of the calling thread's headers/cookies context (see above)."""
+    ctx = obj.__dict__.get('_tls_context') if hasattr(obj, '__dict__') else None
+    if not isinstance(ctx, threading.local): return {'mode': None, 'default_headers': None, 'default_cookies': None, 'enable_curl_cffi': None}
+    return {'mode': getattr(ctx, 'mode', None), 'default_headers': getattr(ctx, 'default_headers', None), 'default_cookies': getattr(ctx, 'default_cookies', None), 'enable_curl_cffi': getattr(ctx, 'enable_curl_cffi', None)}
+@contextmanager
+def _headerscookiescontext(obj, mode: str):
+    ctx = _gettlscontext(obj)
+    names = ('mode', 'default_headers', 'default_cookies', 'enable_curl_cffi')
+    previous = {name: getattr(ctx, name, _TLS_MISSING) for name in names}
+    headers = getattr(obj, f'default_{mode}_headers', None)
+    cookies = getattr(obj, f'default_{mode}_cookies', None) if hasattr(obj, f'default_{mode}_cookies') else None
+    ctx.mode = mode
+    ctx.default_headers = dict(headers) if isinstance(headers, dict) else headers
+    ctx.default_cookies = dict(cookies) if isinstance(cookies, dict) else cookies
+    ctx.enable_curl_cffi = getattr(obj, f'enable_{mode}_curl_cffi', None) if hasattr(obj, f'enable_{mode}_curl_cffi') else None
+    try:
+        if hasattr(obj, '_initsession'): obj._initsession()
+        yield ctx
+    finally:
+        for name, value in previous.items():
+            if value is _TLS_MISSING:
+                if hasattr(ctx, name): delattr(ctx, name)
+            else:
+                setattr(ctx, name, value)
+def _makeheaderscookiesdecorator(mode: str):
+    def decorator(func):
+        @functools.wraps(func)
+        def wrapper(self: ClientProtocolObj, *args, **kwargs):
+            with _headerscookiescontext(self, mode):
+                return func(self, *args, **kwargs)
+        return wrapper
+    return decorator
+
+
 '''usedownloadheaderscookies'''
-def usedownloadheaderscookies(func):
-    @functools.wraps(func)
-    def wrapper(self: ClientProtocolObj, *args, **kwargs):
-        self.default_headers = self.default_download_headers
-        if hasattr(self, 'default_download_cookies'): self.default_cookies = self.default_download_cookies
-        if hasattr(self, 'enable_download_curl_cffi'): self.enable_curl_cffi = self.enable_download_curl_cffi
-        if hasattr(self, '_initsession'): self._initsession()
-        return func(self, *args, **kwargs)
-    return wrapper
+usedownloadheaderscookies = _makeheaderscookiesdecorator('download')
 
 
 '''useparseheaderscookies'''
-def useparseheaderscookies(func):
-    @functools.wraps(func)
-    def wrapper(self: ClientProtocolObj, *args, **kwargs):
-        self.default_headers = self.default_parse_headers
-        if hasattr(self, 'default_parse_cookies'): self.default_cookies = self.default_parse_cookies
-        if hasattr(self, 'enable_parse_curl_cffi'): self.enable_curl_cffi = self.enable_parse_curl_cffi
-        if hasattr(self, '_initsession'): self._initsession()
-        return func(self, *args, **kwargs)
-    return wrapper
+useparseheaderscookies = _makeheaderscookiesdecorator('parse')
 
 
 '''usesearchheaderscookies'''
-def usesearchheaderscookies(func):
-    @functools.wraps(func)
-    def wrapper(self: ClientProtocolObj, *args, **kwargs):
-        self.default_headers = self.default_search_headers
-        if hasattr(self, 'default_search_cookies'): self.default_cookies = self.default_search_cookies
-        if hasattr(self, 'enable_search_curl_cffi'): self.enable_curl_cffi = self.enable_search_curl_cffi
-        if hasattr(self, '_initsession'): self._initsession()
-        return func(self, *args, **kwargs)
-    return wrapper
+usesearchheaderscookies = _makeheaderscookiesdecorator('search')
 
 
 '''hashablesth'''
@@ -174,6 +241,9 @@ class ClientProtocolObj(Protocol):
     enable_search_curl_cffi: bool
     enable_parse_curl_cffi: bool
     enable_download_curl_cffi: bool
+    # Per-thread headers/cookies context set by the decorators above;
+    # see currentheaderscookies() for the attribute semantics.
+    _tls_context: threading.local
     _initsession: Callable[..., Any]
 
 
@@ -199,13 +269,26 @@ class AudioLinkTester:
         "audio/x-ogg": "ogg", "audio/opus": "opus", "audio/mp4": "m4a", "audio/x-m4a": "m4a", "audio/x-m4p": "m4a", "video/mp4": "m4a", "application/flac": "flac", "application/x-flac": "flac", "application/ogg": "ogg",
         "application/x-mpegurl": "m3u8", "application/vnd.apple.mpegurl": "m3u8",
     }
-    def __init__(self, timeout: Tuple[int, int] = (5, 15), headers: Optional[dict] = None, cookies: Optional[dict] = None, verify: bool = True) -> None:
+    # Headers that must only be sent to an explicitly allowed domain.
+    SENSITIVE_HEADERS = {'authorization', 'cookie', 'proxy-authorization'}
+    def __init__(self, timeout: Tuple[int, int] = (5, 15), headers: Optional[dict] = None, cookies: Optional[dict] = None, verify: bool = True, allowed_cookie_domains: Optional[Any] = None) -> None:
         self.verify = verify
         self.timeout = timeout
         self.cookies = dict(cookies or {})
         self.headers = {'Accept': '*/*', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36'}
         self.headers.update(dict(headers or {}))
+        # Domains (exact host or any subdomain of a listed domain) that may
+        # receive cookies and sensitive headers.  Default empty: cookies and
+        # Authorization/Cookie headers are never sent, to any host.
+        if isinstance(allowed_cookie_domains, str): allowed_cookie_domains = [allowed_cookie_domains]
+        self.allowed_cookie_domains = tuple(sorted({str(d).strip().lower().lstrip('.') for d in (allowed_cookie_domains or []) if str(d).strip()}))
         self.session = requests.Session()
+    '''_hostallowedforsensitive'''
+    def _hostallowedforsensitive(self, url: Optional[str]) -> bool:
+        if not url or not self.allowed_cookie_domains: return False
+        try: host = (urlsplit(str(url)).hostname or '').lower()
+        except Exception: return False
+        return bool(host) and any(host == domain or host.endswith('.' + domain) for domain in self.allowed_cookie_domains)
     '''ffprobeaudiocodec'''
     @staticmethod
     def ffprobeaudiocodec(file_path: str) -> str | None:
@@ -288,16 +371,24 @@ class AudioLinkTester:
             if (total := total + len(piece)) >= max_bytes: break
         return b"".join(chunks)
     '''buildrequestkwargs'''
-    def buildrequestkwargs(self, request_overrides: Optional[dict] = None) -> dict:
+    def buildrequestkwargs(self, request_overrides: Optional[dict] = None, url: Optional[str] = None) -> dict:
+        # ``url`` is the request target used for the cookie/sensitive-header
+        # domain check.  Without a URL (or with a host outside
+        # allowed_cookie_domains) cookies are dropped and sensitive headers
+        # are stripped, including any supplied via request_overrides.
         request_overrides = dict(request_overrides or {})
         request_overrides.setdefault("verify", self.verify)
         request_overrides.setdefault("timeout", self.timeout)
-        request_overrides.setdefault("headers", dict(self.headers))
-        request_overrides.setdefault("cookies", dict(self.cookies))
+        headers = dict(self.headers if request_overrides.get("headers") is None else request_overrides.get("headers"))
+        cookies = dict(self.cookies if request_overrides.get("cookies") is None else request_overrides.get("cookies"))
+        if not self._hostallowedforsensitive(url):
+            cookies = {}
+            headers = {k: v for k, v in headers.items() if str(k).lower() not in self.SENSITIVE_HEADERS}
+        request_overrides["headers"], request_overrides["cookies"] = headers, cookies
         return request_overrides
     '''request'''
     def request(self, method: str, url: str, request_overrides: Optional[dict] = None, range_bytes: Optional[Tuple[int, int]] = None) -> Dict[str, Any]:
-        headers = dict((kwargs := self.buildrequestkwargs(request_overrides)).get("headers") or {})
+        headers = dict((kwargs := self.buildrequestkwargs(request_overrides, url=url)).get("headers") or {})
         if method.upper() == "GET" and range_bytes: headers["Range"] = f"bytes={range_bytes[0]}-{range_bytes[1]}"; kwargs["headers"] = headers
         resp = self.session.request(method=method.upper(), url=url, allow_redirects=True, stream=(method.upper() == "GET"), **kwargs)
         return {"ok": 200 <= resp.status_code < 300, "resp": resp, "status_code": resp.status_code, "download_url": str(resp.url), "ctype": resp.headers.get("Content-Type"), "file_size_bytes": self.parsesizefromheaders(resp.headers)}
