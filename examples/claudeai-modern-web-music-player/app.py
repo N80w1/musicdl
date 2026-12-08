@@ -331,9 +331,14 @@ def run_download(download_id, token):
 
 def _set_dl(download_id, **fields):
     with DL_LOCK:
+        now = time.time()
+        for key in [k for k, v in DOWNLOADS.items() if now - v.get('updated', now) > 3600]:
+            DOWNLOADS.pop(key, None)
+        while len(DOWNLOADS) >= 500 and download_id not in DOWNLOADS:
+            DOWNLOADS.pop(next(iter(DOWNLOADS)), None)
         rec = DOWNLOADS.setdefault(download_id, {})
         rec.update(fields)
-        rec['updated'] = time.time()
+        rec['updated'] = now
 
 
 def _get_dl(download_id):

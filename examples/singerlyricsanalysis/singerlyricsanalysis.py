@@ -119,16 +119,26 @@ class SingerLyricsAnalysis():
     '''_song_info_to_dict'''
     @staticmethod
     def _song_info_to_dict(song_info):
+        sensitive = {'cookie', 'cookies', 'authorization', 'token', 'access_token',
+                     'refresh_token', 'password', 'secret', 'api_key', 'apikey',
+                     'default_download_cookies', 'downloaded_contents', 'raw_data'}
+        def clean(value):
+            if isinstance(value, dict):
+                return {k: clean(v) for k, v in value.items() if str(k).lower() not in sensitive}
+            if isinstance(value, (list, tuple)):
+                return [clean(v) for v in value]
+            return value
         if isinstance(song_info, dict):
-            return song_info
-        to_dict = getattr(song_info, 'to_dict', None)
-        if callable(to_dict):
-            result = to_dict()
-            if isinstance(result, dict):
-                return result
+            return clean(song_info)
+        for name in ('todict', 'to_dict'):
+            to_dict = getattr(song_info, name, None)
+            if callable(to_dict):
+                result = to_dict()
+                if isinstance(result, dict):
+                    return clean(result)
         attrs = getattr(song_info, '__dict__', None)
         if isinstance(attrs, dict):
-            return dict(attrs)
+            return clean(dict(attrs))
         return {'value': str(song_info)}
 
 
