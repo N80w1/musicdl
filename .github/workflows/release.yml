@@ -1,0 +1,119 @@
+name: Release
+
+on:
+  workflow_dispatch:
+
+# Publishing a release and deleting old releases/tags only needs contents: write.
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install core dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest build
+      - name: Compile check
+        run: python -m compileall -q musicdl mcp examples scripts tests
+      - name: Unit tests
+        env:
+          PYTHONPATH: .
+        run: python -m pytest -q tests
+      - name: Read package version
+        id: version
+        run: |
+          VERSION="$(python - <<'PY'
+          import ast
+          with open('musicdl/__init__.py', encoding='utf-8') as f:
+              tree = ast.parse(f.read())
+          for node in tree.body:
+              if isinstance(node, ast.Assign) and any(
+                  isinstance(t, ast.Name) and t.id == '__version__' for t in node.targets
+              ):
+                  print(ast.literal_eval(node.value))
+                  break
+          else:
+              raise SystemExit('__version__ not found in musicdl/__init__.py')
+          PY
+          )"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Releasing musicdl v${VERSION}"
+      - name: Fail if tag or release already exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Release $TAG already exists. Bump the version in musicdl/__init__.py before releasing again."
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "::error::Tag $TAG already exists. Bump the version in musicdl/__init__.py before releasing again."
+            exit 1
+          fi
+      - name: Build wheel and sdist
+        run: |
+          python -m build
+          ls -l dist
+          cd dist && sha256sum ./*.whl ./*.tar.gz > ../SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          cat > release-notes.md <<EOF
+          ## musicdl ${TAG}
+
+          本版为 N80w1 fork 的安全修复版，基于上游 CharlesPikachu/musicdl v2.14.2。
+
+          ### 本轮修复
+          - Cookie 按域名隔离，不再自动发给第三方解析/下载域名；去掉下载失败自动关闭 TLS 校验的降级，核心路径严格校验。
+          - 搜索/下载结果改 JSON 落盘并脱敏，删除 pickle 结果存储与随包 .wvd、硬编码 Cookie/API key 等材料。
+          - 删除 Spotify 设备指纹采集与 Qobuz/TIDAL 系统 URL handler 改写；夸克转存改为显式 opt-in。
+          - 核心请求超时/退避重试、thread-local session、下载 .part 原子改名与完整性校验；音乐源懒加载，依赖拆核心/可选两组，新增单元测试与 CI。
+
+          ### 需要自备配置
+          被删硬编码材料对应的路径需自行设置环境变量（如 MUSICDL_THIRDPARTY_API_KEY、MUSICDL_WVD_PATH、MUSICDL_YOUTUBE_API_KEY 等，见 SECURITY.md），不设则对应路径失效。夸克转存需在 quark_parser_config 中显式设置 allow_transfer 为 True 才会转存进你的网盘。
+
+          ### 说明
+          CI 只证明构建与单元测试通过，不证明各音乐源接口可用，未联网实测各音乐源。
+          上游作者：CharlesPikachu（Zhenchao Jin）。本项目遵循 PolyForm Noncommercial License 1.0.0，仅供非商业使用；本 fork 未声称获得作者额外许可。附件 SHA-256 见 SHA256SUMS.txt。
+          EOF
+          gh release create "$TAG" dist/*.whl dist/*.tar.gz SHA256SUMS.txt \
+            --title "musicdl ${TAG}" \
+            --notes-file release-notes.md \
+            --target "$GITHUB_SHA"
+      - name: Delete old releases and tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          gh release list --limit 100 --json tagName --jq '.[].tagName' | while IFS= read -r old_tag; do
+            if [ -n "$old_tag" ] && [ "$old_tag" != "$TAG" ]; then
+              echo "Deleting old release $old_tag"
+              gh release delete "$old_tag" --yes --cleanup-tag
+            fi
+          done
+          gh api "repos/${{ github.repository }}/git/matching-refs/tags" --jq '.[].ref' | while IFS= read -r ref; do
+            old_tag="${ref#refs/tags/}"
+            if [ -n "$old_tag" ] && [ "$old_tag" != "$TAG" ]; then
+              echo "Deleting old tag $old_tag"
+              gh api -X DELETE "repos/${{ github.repository }}/git/refs/tags/$old_tag"
+            fi
+          done
